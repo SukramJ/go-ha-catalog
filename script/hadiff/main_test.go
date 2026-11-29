@@ -275,6 +275,19 @@ func TestRequiredKeyInAFormerlyEmptyObjectIsAdditive(t *testing.T) {
 	wantVerdict(t, classify(t, a, b), "additive", "minor")
 }
 
+// TestVanishedConstraintIsAdditive: a constraint that disappears only
+// loosens what Home Assistant accepts — an `allowed` whitelist, a `type`, an
+// exclusive or inclusive group on a schema key, a `*required_one_of` list
+// gone or emptied. The key itself stays, so no fact a consumer relies on is
+// gone.
+func TestVanishedConstraintIsAdditive(t *testing.T) {
+	enums := map[string][]string{}
+	a := write(t, nil, enums, `{"device_discovery_required_one_of":[["components"]],"bundle_required_one_of":[["a","b"]],"keys":{"mode":{"required":false,"allowed":["auto","box"]},"step":{"required":false,"type":"int"},"x":{"required":false,"exclusive":"g"}}}`)
+	b := write(t, nil, enums, `{"bundle_required_one_of":[],"keys":{"mode":{"required":false},"step":{"required":false},"x":{"required":false}}}`)
+
+	wantVerdict(t, classify(t, a, b), "additive", "minor")
+}
+
 // TestRemovedUnitIsBreaking: a unit gone from a device class's list, or an
 // ambiguous-unit rewrite gone, is a fact consumers validate against.
 func TestRemovedUnitIsBreaking(t *testing.T) {
