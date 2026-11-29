@@ -66,3 +66,12 @@ today), `fuzz` (`FUZZTIME`, default `5m`); `setup` now pinned via
 | `golangci-lint run --concurrency=2 . ./script/gen/... ./script/hadiff/... ./script/internal/...` (the packages touched, which are all Go packages here) | 0 |
 | `make generate` then `git status --porcelain` (empty: `gen_vocab.go` byte-identical) | 0 |
 | `GOMAXPROCS=2 make fuzz-smoke` (2 targets × 10 s) | 0 |
+
+# Phase 0 — fixes, held rows (go-ha-catalog)
+
+Not committed until the pull request that carries the fix merges. Go side,
+implementer, 2026-11-29.
+
+| ID | Disposition | Test or guard |
+| --- | --- | --- |
+| CR-P0-gen-07 (survivor of gen-21) | fixed `40bfed0` (Go side; commit message neutral: "validate snapshot stamps") | `script/gen` checks `snapshot.json` before the version reaches the `// Code generated … from Home Assistant %s` header: version `^\d{4}\.\d{1,2}\.\d+((b|rc)\d+|\.dev\d+)?$`, ref `^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$` (empty ref allowed, the stamp falls back to the version); otherwise exit 1, nothing written. `TestSnapshotStampIsChecked` (accepts `2026.10.4-3-gabc1234-dirty`, `2026.12.0.dev0`, `2026.11.0b3`; refuses a space, a newline, `"`, `/`, a leading `-`, an empty version) — bite proof: red with the check disabled. `TestSnapshotStampsAreWellFormed` (root) pins the same shapes for the stamped `SnapshotVersion`/`SnapshotRef`. **Coordinator:** `script/regenerate.sh:52-61` still `sed`s the raw values; it should apply the same two patterns before stamping (or run gen first — gen now refuses a bad stamp, and `regenerate.sh` runs gen at `:48`, before the `sed` at `:60-61`, so under `set -e` a bad stamp already stops the script before the `sed`; the pattern check in the script is then belt and braces) |

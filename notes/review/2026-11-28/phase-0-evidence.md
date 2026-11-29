@@ -111,3 +111,43 @@ is held in `held/phase-0-evidence-held.md` (not committed, `held/` is in
 Not findings: the `make check` run by this agent despite `CLAUDE.md`'s
 "no sub-agent runs the full gate" — the coordinator's brief asked for it
 as phase-0 evidence; it ran once, sequentially.
+
+# Phase 0 — held findings (go-ha-catalog)
+
+Not to be committed until the pull request that fixes the item merges.
+Public report: `notes/review/2026-11-28/phase-0-evidence.md` carries
+"(held) CR-P0-gen-07" only.
+
+## CR-P0-gen-07 — low — the snapshot stamp writes the ref into Go source unescaped
+
+- **Where:** `script/regenerate.sh:52-61` (REF from `data/snapshot.json`,
+  then `sed "s/…/const SnapshotRef = \"$REF\"/"` into `hacatalog.go`);
+  REF is `git describe --tags` of the core checkout
+  (`script/extract.py:542-555`); the workflow resolves the ref from
+  `releases/latest` or the free dispatch input `tag`
+  (`.github/workflows/regenerate-on-ha-release.yml:64-76`, `:90-96`).
+- **Claim:** whatever `git describe` prints lands between Go string
+  quotes in `hacatalog.go` and in `data/snapshot.json` without escaping;
+  the regenerated file is then gofmt'd, tested and auto-merged by the
+  pipeline.
+- **Measured (M):** `git check-ref-format 'tags/a";var'` accepts a tag
+  name containing `"` and `;`; in a scratch copy a REF containing `/`
+  makes the `sed` call fail (`Unbekannte Option für »s«`), i.e. a `/` in
+  a ref aborts regeneration.
+- **Inferred (I):** a tag name containing `"` closes the string literal
+  and appends tokens to `hacatalog.go`; git refs cannot contain spaces or
+  control characters, so I did not construct a payload that compiles —
+  whether one exists is open. The precondition is control of a tag that
+  `git describe` reaches in `home-assistant/core` (or an owner dispatch
+  pointing at such a ref). Control of core at that point already means
+  code execution in the job (the extractor `pip install`s and imports
+  core), so this adds no new capability for that attacker; it is a
+  second, quieter path into a released file and a robustness defect
+  (`/`, `&`, `\` in a ref break or corrupt the stamp). The threat model
+  owns the ranking.
+- **Proposed fix:** validate VERSION and REF against
+  `^[0-9A-Za-z.+-]+$` (CalVer, `git describe` shape) in
+  `regenerate.sh` before stamping, failing loudly otherwise; better,
+  have `script/gen` (Go, `%q`) write both constants instead of `sed`.
+  Guard: a test that `SnapshotRef` and `SnapshotVersion` match that
+  pattern and agree with `data/snapshot.json`.

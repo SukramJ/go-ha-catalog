@@ -7,12 +7,10 @@ retrievable through the pull request's reference. Sources:
 `decisions.md` rows 9–16. Severity is the verifier's for every high and medium
 and for the sampled lows; the rest is the reviewer's.
 
-The threat model and the verification name security items whose fix is in
-this pull request but takes effect only with the owner's settings (decisions
-10–12). Until those are applied the two reports stay in the review worktree's
-git-excluded `held/`; they are published with this pull request once the
-settings are in place. Rows marked "(held)" carry their ID and disposition
-only.
+The threat model, the verification and the held rows of the evidence and the
+Go fix report were held in the review worktree's git-excluded `held/` until
+the App and the environments existed (decisions 11, 12); they are published
+with this pull request. Rows marked "(held)" were held.
 
 Coordinator commits (the workflows, the extractor and the scripts, which this
 repository's `CLAUDE.md` keeps out of agents' hands): `92e3ec5` extractor,
@@ -27,7 +25,7 @@ Dependabot gate, `72b38c9` CI fuzz/vuln, CodeQL, reproduction, `9553671` docs,
 | (held) CR-P0-sup-21 | high | fixed `5ff162b`, `65dccbe`; effective with the `release` environment | decisions 11, 10 |
 | (held) CR-P0-sup-24 | medium | fixed `5ff162b`, `65dccbe` | decision 13 |
 | (held) CR-P0-sup-25 | medium | fixed `b05a9d9` | decision 9 |
-| (held) CR-P0-sup-27 | medium | open → owner's settings | decision 10 |
+| (held) CR-P0-sup-27 | medium | fixed in the settings, applied 2026-11-29 (tag ruleset, immutable releases, `enforce_admins`, SHA pinning); the new required checks follow this merge | decision 10 |
 | CR-P0-sup-01 | medium | the silence fixed `5ff162b` (a failing run opens an issue); the cause → phase 1 G | decision 14 |
 | CR-P0-sup-29 | — | struck: duplicate of sup-01 | verifier |
 | CR-P0-sup-36 | medium | upstream: fixed in go-hamapping, branch `chore/dependabot-gate` | decision 9 |
@@ -67,7 +65,12 @@ over every workflow 0. Extraction with the new `script/extract.py` and
 byte-identical; `script/stamp.sh` over it: `hacatalog.go` and `gen_vocab.go`
 identical. The workflows themselves run only on GitHub.
 
-## What the owner does before the merge
+## Settings
 
-The App (decision 12), the environments `regen` and `release`, and the
-settings of decision 10, as exact calls in `held/phase-0-settings.md`.
+Done 2026-11-29 (`phase-0-settings.md`): the App `sukramj-ha-catalog-regen`,
+installed on this repository only; variable `REGEN_APP_CLIENT_ID`; secret
+`REGEN_APP_PRIVATE_KEY` in the environments `regen` (protected branches) and
+`release` (the owner as required reviewer); decision 10's settings in all five
+libraries. After this merge: the required checks `fuzz`, `codeql (actions)`,
+`codeql (python)`; a dispatched regeneration at `2026.10.4` proves the App
+path; then `RELEASE_PAT` is deleted.
