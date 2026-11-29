@@ -91,3 +91,27 @@ jobs:
           fi
           NEW="$(git status --porcelain --untracked-files=all -- data | grep -v ' data/snapshot.json$' || true)"
           [ -z "$NEW" ] || { echo "::error::tables differ from the extraction:"; echo "$NEW"; exit 1; }
+
+  # A red provenance check alerts a human, as the regeneration's does.
+  report-failure:
+    needs: reproduce
+    if: failure() && github.repository_owner == 'SukramJ'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the provenance issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="Catalog reproduction failing"
+          BODY="The committed data/ could not be reproduced: ${RUN_URL}"
+          N="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')"
+          if [ -n "$N" ]; then
+            gh issue comment "$N" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi

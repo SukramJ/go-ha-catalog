@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false # untrusted regeneration code runs on main; nothing it could seed is restored
       - name: go vet
         run: go vet ./...
       - name: tools
@@ -78,7 +78,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false # untrusted regeneration code runs on main; nothing it could seed is restored
       - name: go test
         env:
           # Race detector requires CGo; enable just for this step.
@@ -95,7 +95,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false # untrusted regeneration code runs on main; nothing it could seed is restored
       - name: fuzz smoke (10 s per Fuzz target)
         run: make fuzz-smoke
 
@@ -109,7 +109,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false # untrusted regeneration code runs on main; nothing it could seed is restored
       - name: govulncheck
         # Pinned like gofumpt and golangci-lint above; bumped by hand.
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
