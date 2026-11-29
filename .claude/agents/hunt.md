@@ -32,7 +32,7 @@ Defect classes the owner's repositories have repeatedly produced — start here:
   hypothesis; check it against the source.
 - Resource leaks (unclosed bodies and sockets, leaked goroutines or tasks,
   un-cancelled contexts), lock-order and re-entrancy hazards, unchecked
-  wire-decoded input, and anything that touches the extractor (`script/extract.py`, `script/gen/`) whose output every consumer compiles against, the release workflows with `RELEASE_PAT`.
+  wire-decoded input, and anything that touches the extractor (`script/extract.py`, `script/gen/`) whose output every consumer compiles against, the regeneration and release workflows that hold the App key.
 
 ## Rules
 

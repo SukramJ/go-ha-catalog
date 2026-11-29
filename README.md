@@ -76,9 +76,14 @@ Two decoupled schemes, as in
 ## Regeneration
 
 Automatic: a scheduled workflow polls the `home-assistant/core` releases API
-daily, regenerates on a new stable tag, and **tags and releases only when the
-catalog actually changed** — Home Assistant ships many patch releases that
-never touch the vocabulary.
+daily and regenerates on a new stable tag, pinned to its commit. Home
+Assistant's code runs in a job without any secret; a separate job turns the
+extracted tables into the Go side and opens a pull request that may touch
+only the generated files. A release follows **only when the catalog actually
+changed** — Home Assistant ships many patch releases that never touch the
+vocabulary — and only after the owner approves it. A failing regeneration
+opens an issue. A weekly job checks that the committed tables reproduce from
+the release they name.
 
 Manually, against a local checkout:
 
@@ -88,8 +93,10 @@ make generate                     # only re-run the Go codegen, no venv needed
 make snapshot-version
 ```
 
-`make regenerate` builds a venv from Home Assistant's own `requirements.txt`;
-the first run is slow.
+`make regenerate` builds a venv from Home Assistant's own `requirements.txt`
+and runs Home Assistant's code with your rights: run it only in a throwaway
+environment (a container or VM without your credentials). The first run is
+slow.
 
 ## Development
 
