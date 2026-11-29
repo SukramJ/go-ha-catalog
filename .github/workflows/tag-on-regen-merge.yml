@@ -105,6 +105,11 @@ jobs:
           OTHER="$(git diff --name-only "${SHA}^" "$SHA" |
             grep -vxF -f <(sed 's|^|data/|' script/tables.txt; echo gen_vocab.go; echo hacatalog.go) || true)"
           [ -z "$OTHER" ] || { echo "::error::the merge touched other paths:"; echo "$OTHER"; exit 1; }
+          # hacatalog.go is hand-written API: a regeneration may change only
+          # its two stamp lines.
+          STAMP='^const Snapshot(Version|Ref) = '
+          diff <(git show "${SHA}^:hacatalog.go" | grep -vE "$STAMP") <(git show "${SHA}:hacatalog.go" | grep -vE "$STAMP") || {
+            echo "::error::the merge changed hacatalog.go beyond the snapshot stamp"; exit 1; }
 
       - name: Classify everything since the last release
         if: steps.pr.outputs.release == 'true'
@@ -139,8 +144,14 @@ jobs:
             echo "bump=$(jq -er .bump "$RUNNER_TEMP/hadiff.json")"
             echo "base=$BASE"
           } >> "$GITHUB_OUTPUT"
+          # Everything the tag would ship, not only the data: every commit
+          # since the last release and the files outside the generated ones.
           { echo "Changes since ${BASE}:"; echo;
-            "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" || true; } > "$RUNNER_TEMP/report/hadiff.txt"
+            "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" || true
+            echo; echo "Commits since ${BASE}:"; git log --format='  %h %s' "${BASE}..${SHA}"
+            echo; echo "Files changed since ${BASE} besides data/ and gen_vocab.go:"
+            git diff --stat "$BASE" "$SHA" -- . ':(exclude)data' ':(exclude)gen_vocab.go' | sed 's/^/  /'
+          } > "$RUNNER_TEMP/report/hadiff.txt"
 
       - name: Keep the report for the tag
         if: steps.pr.outputs.release == 'true' && steps.diff.outputs.bump != 'none'
