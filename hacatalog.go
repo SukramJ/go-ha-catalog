@@ -201,6 +201,9 @@ type Relations struct {
 	// a reason to withhold the entity.
 	AmbiguousUnits map[string]string `json:"ambiguous_units"`
 	// NumberDeviceClassUnits is the number platform's device class to unit map.
+	// A unit "" means "no unit" (Home Assistant's None): aqi admits only that,
+	// power_factor "%" or none. A device class absent from the map is not
+	// constrained by it.
 	NumberDeviceClassUnits map[string][]string `json:"number_device_class_units"`
 }
 
@@ -216,11 +219,15 @@ type Units struct {
 	// Enums maps the Python enum name ("UnitOfPower") to its member values.
 	Enums map[string][]string `json:"enums"`
 	// Converters maps a unit class ("power") to every unit convertible within it.
+	// A unit "" means "no unit" (Home Assistant's None), as in "unitless".
 	Converters map[string][]string `json:"converters"`
 }
 
 // Sensor is Home Assistant's own generated sensor table.
 type Sensor struct {
+	// DeviceClassUnits maps a sensor device class to its admitted units. A
+	// unit "" means "no unit" (Home Assistant's None); a device class absent
+	// from the map is not constrained by it.
 	DeviceClassUnits     map[string][]string `json:"device_class_units"`
 	NumericDeviceClasses []string            `json:"numeric_device_classes"`
 	StateClasses         []string            `json:"state_classes"`
