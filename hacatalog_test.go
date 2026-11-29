@@ -212,6 +212,67 @@ func TestDeviceBundleSchema(t *testing.T) {
 	}
 }
 
+// TestExclusiveAndInclusiveGroups pins the declarative constraints besides
+// Required that core's MQTT schemas carry at 2026.10.4 — Exclusive
+// availability (components/mqtt/schemas.py:81-83, :99) and image_topic
+// (image.py:67-68), Inclusive preset_modes (fan.py:144-149, climate.py:309-314)
+// and available_modes (humidifier.py:123-128) — and that every group named
+// anywhere has at least two members in its schema, since a group of one
+// constrains nothing and means a member was lost.
+func TestExclusiveAndInclusiveGroups(t *testing.T) {
+	mqtt, err := LoadMQTT()
+	if err != nil {
+		t.Fatalf("LoadMQTT: %v", err)
+	}
+	for _, tc := range []struct {
+		platform, group string
+		exclusive       bool
+		keys            []string
+	}{
+		{"switch", "availability", true, []string{"availability", "availability_topic"}},
+		{"image", "image_topic", true, []string{"image_topic", "url_topic"}},
+		{"fan", "preset_modes", false, []string{"preset_mode_command_topic", "preset_modes"}},
+		{"climate", "preset_modes", false, []string{"preset_mode_command_topic", "preset_modes"}},
+		{"humidifier", "available_modes", false, []string{"available_modes", "mode_command_topic"}},
+	} {
+		for _, key := range tc.keys {
+			entry := mqtt.Platforms[tc.platform].Keys[key]
+			got := entry.Inclusive
+			if tc.exclusive {
+				got = entry.Exclusive
+			}
+			if got != tc.group {
+				t.Errorf("%s.%s: group = %q, want %q (exclusive %t)", tc.platform, key, got, tc.group, tc.exclusive)
+			}
+		}
+	}
+
+	check := func(where string, keys map[string]SchemaKey) {
+		members := map[string]int{}
+		for _, k := range keys {
+			if k.Exclusive != "" {
+				members["exclusive "+k.Exclusive]++
+			}
+			if k.Inclusive != "" {
+				members["inclusive "+k.Inclusive]++
+			}
+		}
+		for group, n := range members {
+			if n < 2 {
+				t.Errorf("%s: %s has %d member", where, group, n)
+			}
+		}
+	}
+	for name, p := range mqtt.Platforms {
+		check(name, p.Keys)
+		for vn, v := range p.Variants {
+			check(name+"/"+vn, v.Keys)
+		}
+	}
+	check("device_discovery_schema", mqtt.DeviceDiscoverySchema)
+	check("entity_common_schema", mqtt.EntityCommonSchema)
+}
+
 // TestAbbreviationsAreInvertible guards the abbreviation tables: two short keys
 // mapping to the same long key would make a round-trip ambiguous, and a
 // consumer expanding a payload would silently drop one of them.

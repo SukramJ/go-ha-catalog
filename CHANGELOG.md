@@ -34,6 +34,10 @@ Every breaking change carries a **Migration** note.
 
 ### Added
 
+- `SchemaKey.Exclusive` and `SchemaKey.Inclusive`: the key's group under
+  Home Assistant's `Exclusive` (at most one key of the group) and
+  `Inclusive` (all keys of the group or none) markers, which the schema
+  tables dropped — every key was reported merely optional.
 - `Icon.StateAttributes`: the per-attribute icons (`fan_mode`,
   `hvac_action`, …) of a domain's default entry, which `icons.json` carried
   and `LoadIcons` dropped.

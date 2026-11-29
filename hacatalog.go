@@ -93,6 +93,14 @@ type SchemaKey struct {
 	// typed structs from this catalog would otherwise have to guess whether
 	// min_temp is an integer or a float.
 	Type string `json:"type,omitempty"`
+	// Exclusive names the key's vol.Exclusive group: a payload may carry at
+	// most one key of the group (availability_topic or availability). Empty
+	// when the key belongs to none.
+	Exclusive string `json:"exclusive,omitempty"`
+	// Inclusive names the key's vol.Inclusive group: a payload carries all
+	// keys of the group or none (fan's preset_mode_command_topic and
+	// preset_modes). Empty when the key belongs to none.
+	Inclusive string `json:"inclusive,omitempty"`
 }
 
 // PlatformSchema is the set of discovery keys one MQTT platform accepts.
