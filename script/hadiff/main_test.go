@@ -249,6 +249,32 @@ func TestConstraintGroupsAreBreaking(t *testing.T) {
 	wantVerdict(t, classify(t, c, d), "additive", "minor")
 }
 
+// TestEmptyGroupListIsNoConstraint: an empty `*required_one_of` list demands
+// nothing, so it appearing or vanishing is no tightening. Filling one is.
+func TestEmptyGroupListIsNoConstraint(t *testing.T) {
+	enums := map[string][]string{}
+	a := write(t, nil, enums, `{"keys":{"name":{"required":false}}}`)
+	b := write(t, nil, enums, `{"device_discovery_required_one_of":[],"keys":{"name":{"required":false}}}`)
+	c := write(t, nil, enums, `{"device_discovery_required_one_of":[["components"]],"keys":{"name":{"required":false}}}`)
+
+	wantVerdict(t, classify(t, a, b), "additive", "minor")
+	wantVerdict(t, classify(t, b, a), "additive", "minor")
+	wantChanged(t, classify(t, b, c), `relations.json: device_discovery_required_one_of changed [] -> [["components"]]`)
+}
+
+// TestRequiredKeyInAFormerlyEmptyObjectIsAdditive: an object that recorded no
+// key before (the 2026.11 `child_device_discovery_schema`, filled once
+// `child_devices` exists) constrained no payload, so its first keys are new
+// data even when they are required. A required key added beside existing
+// ones stays breaking (TestKeyAddedAsRequiredIsBreaking).
+func TestRequiredKeyInAFormerlyEmptyObjectIsAdditive(t *testing.T) {
+	enums := map[string][]string{}
+	a := write(t, nil, enums, `{"child_device_discovery_schema":{}}`)
+	b := write(t, nil, enums, `{"child_device_discovery_schema":{"components":{"required":true},"identifiers":{"required":true}}}`)
+
+	wantVerdict(t, classify(t, a, b), "additive", "minor")
+}
+
 // TestRemovedUnitIsBreaking: a unit gone from a device class's list, or an
 // ambiguous-unit rewrite gone, is a fact consumers validate against.
 func TestRemovedUnitIsBreaking(t *testing.T) {

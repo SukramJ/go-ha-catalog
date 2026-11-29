@@ -273,6 +273,13 @@ func isGroupList(k string) bool {
 	return k == "required_one_of" || strings.HasSuffix(k, "_required_one_of")
 }
 
+// isEmptyList reports whether v is a list without members: a group list that
+// demands nothing, the same as no list at all.
+func isEmptyList(v any) bool {
+	l, ok := v.([]any)
+	return ok && len(l) == 0
+}
+
 // isSchemaKey reports whether m is a schema key's description: the one object
 // shape carrying a `required` flag.
 func isSchemaKey(m map[string]any) bool {
@@ -311,11 +318,19 @@ func constraint(sub, k string, av, bv map[string]any, f *facts) bool {
 
 // added classifies key k, present in bv only, of an object that existed
 // before: a new demand on payloads that were valid is breaking, anything else
-// is new data.
+// is new data. An object that recorded no key before constrained nothing, so
+// its first keys are new data even when required; an empty group list
+// demands nothing.
 func added(sub, k string, av, bv map[string]any, f *facts) {
 	child := bv[k]
+	if len(av) == 0 {
+		return
+	}
 	switch {
 	case isGroupList(k):
+		if isEmptyList(child) {
+			return
+		}
 	case (k == "allowed" || k == "exclusive" || k == "inclusive") && isSchemaKey(av):
 	default:
 		if m, ok := child.(map[string]any); ok && m["required"] == true {
@@ -350,6 +365,10 @@ func walk(path string, a, b any, f *facts) {
 			if !ok {
 				// A vanished exclusive or inclusive group loosens the schema.
 				if (k == "exclusive" || k == "inclusive") && isSchemaKey(av) {
+					continue
+				}
+				// An empty group list demanded nothing.
+				if isGroupList(k) && isEmptyList(av[k]) {
 					continue
 				}
 				f.removed = append(f.removed, sub+" removed")
