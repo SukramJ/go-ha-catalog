@@ -1,7 +1,8 @@
 name: "Regenerate: on Home Assistant release"
 # Regenerates the catalog whenever Home Assistant ships a stable release and
-# opens a pull request with the result — unattended, auto-merged as soon as the
-# required checks are green.
+# opens a pull request with the result. The pull request auto-merges once the
+# required checks are green; the release itself waits for the owner (the tag
+# job of tag-on-regen-merge.yml runs in the `release` environment).
 #
 # Home Assistant cannot fire a repository_dispatch at us the way openccu-data
 # can, so the trigger is a poll of its releases API. Betas are skipped.
@@ -12,10 +13,19 @@ name: "Regenerate: on Home Assistant release"
 # release still gets a PR — without the committed stamp the daily poll would
 # re-extract the same release forever — it just produces no tag.
 #
-# Tagging does not happen here. This workflow ends at the pull request, and
-# tag-on-regen-merge.yml pushes the tag once the PR lands on main: the merge is
-# asynchronous, so a tag pushed from this job would point at a branch commit
-# that may never become main at all.
+# Two jobs, because extracting means running Home Assistant's code and every
+# package its requirements.txt pulls from PyPI:
+#
+#   extract  holds no secret and a read-only token, persists no credentials,
+#            uses no cache. It uploads data/*.json and nothing else.
+#   publish  runs on a fresh runner from main's own tree. It takes only the
+#            JSON files (by name, checked), regenerates the Go side with
+#            script/stamp.sh, tests, and commits exactly data/, gen_vocab.go and
+#            hacatalog.go with the App token of the `regen` environment.
+#
+# Tagging does not happen here. tag-on-regen-merge.yml tags a merged PR: the
+# merge is asynchronous, so a tag pushed from this workflow would point at a
+# branch commit that may never become main at all.
 #
 # yamllint disable-line rule:truthy
 on:
@@ -24,46 +34,45 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "home-assistant/core tag to regenerate from (default: latest stable)"
+        description: "home-assistant/core release tag to regenerate from (default: latest stable)"
         required: false
       force:
         description: "re-extract even when the stamp already matches upstream"
         type: boolean
         default: false
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 concurrency:
   group: regenerate
   cancel-in-progress: false
 
 jobs:
-  regenerate:
+  extract:
     if: github.repository_owner == 'SukramJ'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      skip: ${{ steps.resolve.outputs.skip }}
+      upstream: ${{ steps.resolve.outputs.upstream }}
+      commit: ${{ steps.resolve.outputs.commit }}
     steps:
-      # Checked out with the PAT rather than GITHUB_TOKEN: a branch pushed and
-      # a pull request opened with GITHUB_TOKEN do not trigger ci.yml or
-      # codeql.yml, so the five required status checks would never report and
-      # auto-merge would wait forever.
-      #
-      # The PAT therefore needs contents:write and pull-requests:write on this
-      # repository. A read-only token does not fail at checkout — this repo is
-      # public, so the clone succeeds — it fails at the branch push with
-      # "Permission to SukramJ/go-ha-catalog.git denied to SukramJ" and a 403.
       - name: Checkout go-ha-catalog
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.RELEASE_PAT }}
-          fetch-depth: 0 # the regen branch may already exist from an earlier poll
+          persist-credentials: false
 
+      # The tag must be a stable Home Assistant release (CalVer, not a
+      # prerelease), and it is pinned to the commit it points at now: the
+      # checkout below uses that commit, and the extractor records it in
+      # data/snapshot.json, so a tag moved later cannot change what was cut.
       - name: Resolve the Home Assistant release to track
         id: resolve
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_TAG: ${{ github.event.inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          FORCE: ${{ inputs.force }}
         run: |
           set -euo pipefail
           if [ -n "${INPUT_TAG}" ]; then
@@ -73,35 +82,57 @@ jobs:
             # exactly the "stable only" rule.
             TAG="$(gh api repos/home-assistant/core/releases/latest --jq .tag_name)"
           fi
-          [ -n "$TAG" ] || { echo "could not resolve a Home Assistant tag" >&2; exit 1; }
+          [[ "$TAG" =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]] || {
+            echo "::error::'$TAG' is not a Home Assistant release tag" >&2
+            exit 1
+          }
+          PRE="$(gh api "repos/home-assistant/core/releases/tags/$TAG" --jq .prerelease)"
+          [ "$PRE" = "false" ] || { echo "::error::$TAG is not a stable release" >&2; exit 1; }
+
+          # Dereference an annotated tag to its commit.
+          OBJ="$(gh api "repos/home-assistant/core/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')"
+          read -r TYPE SHA <<<"$OBJ"
+          if [ "$TYPE" = "tag" ]; then
+            SHA="$(gh api "repos/home-assistant/core/git/tags/$SHA" --jq .object.sha)"
+          fi
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve $TAG to a commit" >&2; exit 1; }
 
           CURRENT="$(sed -n 's/^const SnapshotVersion = "\(.*\)"$/\1/p' hacatalog.go)"
-          echo "upstream=$TAG"    >> "$GITHUB_OUTPUT"
-          echo "current=$CURRENT" >> "$GITHUB_OUTPUT"
-          echo "Home Assistant latest stable: $TAG (catalog holds $CURRENT)"
+          {
+            echo "upstream=$TAG"
+            echo "commit=$SHA"
+          } >> "$GITHUB_OUTPUT"
+          echo "Home Assistant $TAG at $SHA (catalog holds $CURRENT)"
 
-          if [ "$TAG" = "$CURRENT" ] && [ "${{ github.event.inputs.force }}" != "true" ]; then
+          if [ "$TAG" = "$CURRENT" ] && [ "$FORCE" != "true" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "catalog is already at $TAG — nothing to do"
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Checkout home-assistant/core at that tag
+      - name: Checkout home-assistant/core at that commit
         if: steps.resolve.outputs.skip != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: home-assistant/core
-          ref: ${{ steps.resolve.outputs.upstream }}
+          ref: ${{ steps.resolve.outputs.commit }}
           path: ha-core
+          persist-credentials: false
           fetch-depth: 0 # the extractor stamps `git describe --tags`
+
+      - name: Check the checkout is the pinned commit
+        if: steps.resolve.outputs.skip != 'true'
+        env:
+          SHA: ${{ steps.resolve.outputs.commit }}
+        run: test "$(git -C ha-core rev-parse HEAD)" = "$SHA"
 
       - name: Set up Go
         if: steps.resolve.outputs.skip != 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Set up Python
         if: steps.resolve.outputs.skip != 'true'
@@ -111,34 +142,106 @@ jobs:
           # hard-coding a version that will age out.
           python-version-file: ha-core/.python-version
 
-      - name: Keep the previous catalog for comparison
+      - name: Extract
         if: steps.resolve.outputs.skip != 'true'
-        run: cp -r data /tmp/old-data
-
-      - name: Regenerate
-        if: steps.resolve.outputs.skip != 'true'
+        env:
+          EXTRACT_ONLY: "1"
         run: script/regenerate.sh ha-core
+
+      - name: Upload the extracted tables
+        if: steps.resolve.outputs.skip != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catalog-data
+          path: data/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: extract
+    if: needs.extract.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    # The App key lives in this environment only; `extract` cannot read it.
+    environment: regen
+    permissions:
+      contents: read
+    steps:
+      # The App token rather than GITHUB_TOKEN: a branch pushed and a pull
+      # request opened with GITHUB_TOKEN do not trigger ci.yml or codeql.yml,
+      # so the required status checks would never report and auto-merge would
+      # wait forever.
+      - name: App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.REGEN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.REGEN_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ steps.app.outputs.token }}
+          fetch-depth: 0 # the regen branch may already exist from an earlier poll
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Download the extracted tables
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: catalog-data
+          path: ${{ runner.temp }}/catalog-data
+
+      # Only flat, regular *.json files with a plain name come in. A new table
+      # (a platform that did not exist before) is allowed, anything else is not.
+      - name: Take the tables into data/
+        env:
+          IN: ${{ runner.temp }}/catalog-data
+        run: |
+          set -euo pipefail
+          cp -r data "$RUNNER_TEMP/old-data"
+          BAD="$(find "$IN" -mindepth 1 \( ! -type f -o ! -regex '.*/[a-z0-9_]+\.json' -o -path "$IN/*/*" \) -print)"
+          [ -z "$BAD" ] || { echo "::error::unexpected artifact entries:"; echo "$BAD"; exit 1; }
+          [ -f "$IN/snapshot.json" ] || { echo "::error::snapshot.json missing"; exit 1; }
+          rm -f data/*.json
+          cp "$IN"/*.json data/
+
+      - name: Check the snapshot is the pinned release
+        env:
+          UPSTREAM: ${{ needs.extract.outputs.upstream }}
+          COMMIT: ${{ needs.extract.outputs.commit }}
+        run: |
+          set -euo pipefail
+          test "$(jq -r .version data/snapshot.json)" = "$UPSTREAM"
+          test "$(jq -r .commit data/snapshot.json)" = "$COMMIT"
+
+      - name: Generate and stamp
+        run: script/stamp.sh
 
       # Only for the PR title and body. The verdict that decides the tag is
       # recomputed after the merge, from what actually landed on main.
       - name: Classify the change
-        if: steps.resolve.outputs.skip != 'true'
         id: diff
         run: |
           set -euo pipefail
-          go build -o /tmp/hadiff ./script/hadiff
+          go build -o "$RUNNER_TEMP/hadiff" ./script/hadiff
           # hadiff exits non-zero to signal a verdict, so it must not abort the
           # step; the JSON is the contract, the exit code only a convenience.
           set +e
-          /tmp/hadiff -old /tmp/old-data -new data -format json > /tmp/hadiff.json
+          "$RUNNER_TEMP/hadiff" -old "$RUNNER_TEMP/old-data" -new data -format json > "$RUNNER_TEMP/hadiff.json"
           set -e
-          cat /tmp/hadiff.json
-          BUMP="$(jq -r .bump /tmp/hadiff.json)"
+          cat "$RUNNER_TEMP/hadiff.json"
+          BUMP="$(jq -er .bump "$RUNNER_TEMP/hadiff.json")"
           echo "bump=$BUMP" >> "$GITHUB_OUTPUT"
-          /tmp/hadiff -old /tmp/old-data -new data > /tmp/hadiff.txt || true
+          "$RUNNER_TEMP/hadiff" -old "$RUNNER_TEMP/old-data" -new data > "$RUNNER_TEMP/hadiff.txt" || true
 
       - name: Verify the regenerated catalog
-        if: steps.resolve.outputs.skip != 'true'
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 -timeout=120s ./...
@@ -147,15 +250,14 @@ jobs:
       # it also becomes a release is decided after the merge — see
       # tag-on-regen-merge.yml.
       - name: Open the regeneration PR
-        if: steps.resolve.outputs.skip != 'true'
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
-          UPSTREAM: ${{ steps.resolve.outputs.upstream }}
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          UPSTREAM: ${{ needs.extract.outputs.upstream }}
+          COMMIT: ${{ needs.extract.outputs.commit }}
           BUMP: ${{ steps.diff.outputs.bump }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
-          rm -rf ha-core .venv
-
           # `git status --porcelain` also catches untracked files (a data file
           # for a platform that did not exist before) — `git diff` would miss
           # them.
@@ -163,6 +265,10 @@ jobs:
             echo "nothing changed at all"
             exit 0
           fi
+          # Exactly the generated paths, nothing else.
+          OTHER="$(git status --porcelain --untracked-files=all | cut -c4- |
+            grep -vE '^(data/[a-z0-9_]+\.json|gen_vocab\.go|hacatalog\.go)$' || true)"
+          [ -z "$OTHER" ] || { echo "::error::regeneration touched other paths:"; echo "$OTHER"; exit 1; }
 
           case "$BUMP" in
           major) SUBJECT="feat(catalog)!: Home Assistant ${UPSTREAM} (vocabulary removals)" ;;
@@ -171,10 +277,10 @@ jobs:
           esac
 
           BRANCH="regen/ha-${UPSTREAM}"
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
-          git add -A
+          git add -A data gen_vocab.go hacatalog.go
           git commit -m "$SUBJECT"
 
           # The daily poll keeps resolving the same upstream tag until the
@@ -184,12 +290,12 @@ jobs:
           git push --force-with-lease -u origin "$BRANCH"
 
           {
-            echo "Automated regeneration from Home Assistant \`${UPSTREAM}\`."
+            echo "Automated regeneration from Home Assistant \`${UPSTREAM}\` (core commit \`${COMMIT}\`)."
             echo
             echo "hadiff verdict: \`${BUMP}\`"
             echo
             echo '```'
-            cat /tmp/hadiff.txt
+            cat "$RUNNER_TEMP/hadiff.txt"
             echo '```'
             echo
             if [ "$BUMP" = "none" ]; then
@@ -198,19 +304,20 @@ jobs:
               echo "generating tag noise. The PR carries the snapshot stamp only, without"
               echo "which the daily poll would re-extract \`${UPSTREAM}\` forever."
             else
-              echo "\`tag-on-regen-merge.yml\` tags and releases this once it lands on main."
+              echo "\`tag-on-regen-merge.yml\` tags this once it lands on main and the owner"
+              echo "approves the \`release\` environment."
             fi
-          } > /tmp/pr-body.md
+          } > "$RUNNER_TEMP/pr-body.md"
 
           # Matched on state, not just on the branch: `gh pr view <branch>`
           # also resolves a PR that was closed unmerged, and editing that one
           # would leave the new branch without a PR at all.
           PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
           if [ -n "$PR" ]; then
-            gh pr edit "$PR" --title "$SUBJECT" --body-file /tmp/pr-body.md
+            gh pr edit "$PR" --title "$SUBJECT" --body-file "$RUNNER_TEMP/pr-body.md"
           else
             PR="$(gh pr create --base main --head "$BRANCH" \
-              --title "$SUBJECT" --body-file /tmp/pr-body.md)"
+              --title "$SUBJECT" --body-file "$RUNNER_TEMP/pr-body.md")"
           fi
 
           # Asking first rather than relying on `gh pr merge --auto` being a
@@ -220,3 +327,29 @@ jobs:
             gh pr merge --auto --squash "$PR"
           fi
           echo "regeneration PR: $PR"
+
+  # A failing guard stops the pipeline until a human acts; this makes sure a
+  # human hears of it (the 2026.11 stall went unnoticed for 24 days).
+  report-failure:
+    needs: [extract, publish]
+    if: failure() && github.repository_owner == 'SukramJ'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the regeneration issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          UPSTREAM: ${{ needs.extract.outputs.upstream }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="Regeneration failing"
+          BODY="Regeneration from Home Assistant \`${UPSTREAM:-unknown}\` failed: ${RUN_URL}"
+          N="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')"
+          if [ -n "$N" ]; then
+            gh issue comment "$N" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
