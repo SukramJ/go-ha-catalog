@@ -17,7 +17,7 @@ these are those rows. The Go, test and doc rows are in `phase-1-fix-go.md`.
 | CR-P1-sup-25 | `2aeb52e`: `reviewers` removed from `dependabot.yml` | — |
 | CR-P1-sup-26 | fork pull requests of every outside contributor wait for approval, owner's settings run (all five) | — |
 | CR-P1-sup-27 | `7dddfa1`: `take-data.sh` checks the snapshot's keys are exactly `commit`, `ref`, `version` and each value | `script/take-data.sh` |
-| CR-P1-sup-28 | `4383d66`: `make regenerate-container` (`script/regenerate-container.sh`, `script/Containerfile.regen`); `make regenerate` refuses without `ALLOW_HOST_REGEN=1`. Measured: the unchanged extractor in the container reproduces `data/` at 2026.10.4 byte for byte | — |
+| CR-P1-sup-28 | `4383d66`: `make regenerate-container` (`script/regenerate-container.sh`, `script/Dockerfile.regen`); `make regenerate` refuses without `ALLOW_HOST_REGEN=1`. Measured: the unchanged extractor in the container reproduces `data/` at 2026.10.4 byte for byte | — |
 | CR-P1-sup-100 | `d549769`: tagging runs on the push to main, so `release` can be restricted to main (owner's settings run) | — |
 | CR-P1-gen-20 | `4383d66`: the host venv is keyed by core commit (or version), `pip freeze` digest printed; the container keys its volume by core commit | — |
 | CR-P1-doc-20 | `4383d66`: `CLAUDE.md`, `README.md` name `make regenerate-container` | — |

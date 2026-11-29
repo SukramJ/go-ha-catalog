@@ -14,7 +14,7 @@ Everything written for this repository is original work under the
 - `script/hadiff/` — the release classifier
 - `script/internal/vocab/` — the vocabulary naming shared by both
 - `script/regenerate.sh`, `script/regenerate-container.sh`,
-  `script/Containerfile.regen`, `script/take-data.sh`, `script/stamp.sh`,
+  `script/Dockerfile.regen`, `script/take-data.sh`, `script/stamp.sh`,
   `script/next-version.sh`, `script/tables.txt`
 - every `*_test.go` file and the fuzz corpora under `testdata/`
 - the Makefile, workflows and repository configuration

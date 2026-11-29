@@ -619,3 +619,50 @@ func TestUnitEnumsAreUnitOfClasses(t *testing.T) {
 		}
 	}
 }
+
+// TestNoUnitIsAUnit guards CR-P1-data-51: Home Assistant's "no unit" (None)
+// survives the extraction as "" — number aqi and ph admit only it, power_factor
+// it and % (2026.10.4:components/number/const.py:539, :594, :599), and the
+// unitless converter lists it (util/unit_conversion.py:951-956).
+func TestNoUnitIsAUnit(t *testing.T) {
+	rel, err := LoadRelations()
+	if err != nil {
+		t.Fatalf("LoadRelations: %v", err)
+	}
+	for dc, want := range map[string][]string{"aqi": {""}, "ph": {""}} {
+		if got := rel.NumberDeviceClassUnits[dc]; !slices.Equal(got, want) {
+			t.Errorf("number %s units = %q, want %q", dc, got, want)
+		}
+	}
+	if got := rel.NumberDeviceClassUnits["power_factor"]; !slices.Contains(got, "") || !slices.Contains(got, "%") {
+		t.Errorf("number power_factor units = %q, want both \"\" and %%", got)
+	}
+	units, err := LoadUnits()
+	if err != nil {
+		t.Fatalf("LoadUnits: %v", err)
+	}
+	if got := units.Converters["unitless"]; !slices.Contains(got, "") {
+		t.Errorf("unitless converter = %q, want it to list \"\" (no unit)", got)
+	}
+}
+
+// TestListWhitelistsAreExtracted guards CR-P1-data-56: a list validator
+// [In(...)] yields its whitelist (light json supported_color_modes,
+// schema_json.py:121-125; vacuum supported_features, vacuum.py:185;
+// alarm_control_panel supported_features, alarm_control_panel.py:75).
+func TestListWhitelistsAreExtracted(t *testing.T) {
+	mqtt, err := LoadMQTT()
+	if err != nil {
+		t.Fatalf("LoadMQTT: %v", err)
+	}
+	cases := map[string]SchemaKey{
+		"light json supported_color_modes":       mqtt.Platforms["light"].Variants["json"].Keys["supported_color_modes"],
+		"vacuum supported_features":              mqtt.Platforms["vacuum"].Keys["supported_features"],
+		"alarm_control_panel supported_features": mqtt.Platforms["alarm_control_panel"].Keys["supported_features"],
+	}
+	for name, key := range cases {
+		if len(key.Allowed) == 0 {
+			t.Errorf("%s: no Allowed whitelist", name)
+		}
+	}
+}

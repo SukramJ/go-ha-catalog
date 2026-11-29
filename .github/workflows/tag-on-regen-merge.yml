@@ -65,6 +65,12 @@ jobs:
             > "$RUNNER_TEMP/pr.tsv"
           IFS=$'\t' read -r REF REPO AUTHOR < "$RUNNER_TEMP/pr.tsv" || true
           echo "PR head '$REF' from '$REPO' by '$AUTHOR'"
+          # A commit of the regeneration App without its pull request would be
+          # skipped silently; fail loudly instead (the issue tells the owner).
+          if [ -z "$REF" ] && [ "$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.author.login // ""')" = "sukramj-ha-catalog-regen[bot]" ]; then
+            echo "::error::a regeneration commit without its pull request — re-run this workflow"
+            exit 1
+          fi
           if [[ "$REF" == regen/* ]] && [ "$REPO" = "$GH_REPO" ] &&
             [ "$AUTHOR" = "sukramj-ha-catalog-regen[bot]" ]; then
             echo "release=true" >> "$GITHUB_OUTPUT"
@@ -156,6 +162,9 @@ jobs:
     # One release waits for approval at a time. A newer run that queues
     # behind it replaces an older queued one, which is harmless: the newer
     # diff runs from the last release and so covers the older merge too.
+    # Approving an older run while a newer one waits makes the newer fail
+    # (its base moved): re-run ALL its jobs so classify recomputes the base,
+    # or reject the older run first.
     concurrency:
       group: tag-regen
       cancel-in-progress: false

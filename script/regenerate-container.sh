@@ -41,15 +41,15 @@ PYVER="$(tr -d '[:space:]' <"$CORE/.python-version")"
 [[ "$PYVER" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "core's .python-version '$PYVER' is not a version" >&2; exit 1; }
 PAHO="$(sed -n 's/.*"paho-mqtt==\([0-9.]*\)".*/\1/p' "$CORE/homeassistant/components/mqtt/manifest.json" | head -1)"
 [ -n "$PAHO" ] || { echo "no paho-mqtt pin in core's mqtt manifest" >&2; exit 1; }
-IMG_PY="$(sed -n 's/^FROM python:\([0-9.]*\)-slim@.*/\1/p' "$ROOT/script/Containerfile.regen")"
+IMG_PY="$(sed -n 's/^FROM python:\([0-9.]*\)-slim@.*/\1/p' "$ROOT/script/Dockerfile.regen")"
 case "$PYVER" in "$IMG_PY" | "$IMG_PY".*) ;; *)
-	echo "core wants Python $PYVER, script/Containerfile.regen ships $IMG_PY — update the image" >&2
+	echo "core wants Python $PYVER, script/Dockerfile.regen ships $IMG_PY — update the image" >&2
 	exit 1
 	;;
 esac
 
 IMAGE="go-ha-catalog-regen:local"
-"$ENGINE" build -q -t "$IMAGE" -f "$ROOT/script/Containerfile.regen" "$ROOT/script" >/dev/null
+"$ENGINE" build -q -t "$IMAGE" -f "$ROOT/script/Dockerfile.regen" "$ROOT/script" >/dev/null
 VOLUME="ha-catalog-venv-${SHA:0:12}"
 HARDEN=(--rm --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp -e HOME=/tmp --cap-drop=ALL)
 # no-new-privileges breaks every exec under some engines (the snap-packaged
@@ -80,8 +80,10 @@ echo "extracting (no network)"
 # EXTRACT_TO=<dir> keeps the raw extraction there and touches nothing in the
 # repository (for comparing an extractor change before taking it).
 if [ -n "${EXTRACT_TO:-}" ]; then
+	BAD="$(find "$OUT" -mindepth 1 \( ! -type f -o -path "$OUT/*/*" \) -print)"
+	[ -z "$BAD" ] || { echo "the extraction wrote unexpected entries: $BAD" >&2; exit 1; }
 	mkdir -p "$EXTRACT_TO"
-	cp "$OUT"/* "$EXTRACT_TO"/
+	cp -P "$OUT"/* "$EXTRACT_TO"/
 	echo "extraction of $TAG ($SHA) left in $EXTRACT_TO"
 	exit 0
 fi

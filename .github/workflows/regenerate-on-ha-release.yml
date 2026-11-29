@@ -172,12 +172,20 @@ jobs:
       contents: read
     outputs:
       bump: ${{ steps.diff.outputs.bump }}
+      base: ${{ steps.base.outputs.sha }}
     steps:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           persist-credentials: false
+
+      # push commits on exactly this tree: a main that moved in between would
+      # otherwise become the branch's base and the built hacatalog.go would
+      # silently revert whatever landed there.
+      - name: Record the base commit
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -272,10 +280,10 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Checkout main
+      - name: Checkout the tree build ran on
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ needs.build.outputs.base }}
           token: ${{ steps.app.outputs.token }}
           persist-credentials: false
           fetch-depth: 0 # the regen branch may already exist from an earlier poll
@@ -330,7 +338,7 @@ jobs:
           [ -z "$OTHER" ] || { echo "::error::regeneration touched other paths:"; echo "$OTHER"; exit 1; }
 
           case "$BUMP" in
-          major) SUBJECT="feat(catalog)!: Home Assistant ${UPSTREAM} (vocabulary removals)" ;;
+          major) SUBJECT="feat(catalog)!: Home Assistant ${UPSTREAM} (breaking catalog changes)" ;;
           none)  SUBJECT="chore(catalog): track Home Assistant ${UPSTREAM} (no vocabulary change)" ;;
           *)     SUBJECT="feat(catalog): Home Assistant ${UPSTREAM}" ;;
           esac

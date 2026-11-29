@@ -37,7 +37,7 @@ updates:
       github-actions:
         patterns: ["*"]
 
-  # The pinned base image of script/Containerfile.regen (make
+  # The pinned base image of script/Dockerfile.regen (make
   # regenerate-container); never auto-merged (dependabot-auto-merge.yml).
   - package-ecosystem: docker
     directory: "/script"
