@@ -134,13 +134,15 @@ A failing run opens or comments on one issue "Regeneration failing": a red
 guard stops the pipeline until a human acts.
 
 Tagging is a second workflow, `tag-on-regen-merge.yml`, firing when a `regen/`
-branch of this repository lands on main. Its job runs in the `release`
-environment and waits for the owner's approval (decision 11); it then refuses a
-pull request not opened by the regeneration App or a merge that touched
-anything but the generated paths, and recomputes hadiff's verdict from the
-diff that actually merged rather than trusting the one the regeneration run
-computed, so a release happens **only when the catalog actually changed** while
-the stamp merges either way. `release-on-tag.yml` turns a `vX.Y.Z` tag into a
+branch of this repository lands on main. Its first job, without any secret,
+refuses a merge that touched anything but the generated paths and recomputes
+hadiff's verdict from the diff that actually merged rather than trusting the
+one the regeneration run computed. Only when the verdict is not `none` does the
+second job start, in the `release` environment, and wait for the owner's
+approval (decision 11); it refuses a pull request not opened by the
+regeneration App and pushes the tag. So a release happens **only when the
+catalog actually changed**, the owner is asked only then, and the stamp merges
+either way. `release-on-tag.yml` turns a `vX.Y.Z` tag into a
 GitHub release.
 
 Both privileged jobs use a GitHub App installed on this repository only
