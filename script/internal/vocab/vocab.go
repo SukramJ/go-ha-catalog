@@ -51,7 +51,7 @@ var List = []Vocab{
 	{"device_tracker_source_type", "SourceType", "SourceType is a device_tracker's positioning source. \"router\" is what makes a\ntracker usable for presence without any coordinates."},
 	{"hvac_mode", "HVACMode", "HVACMode is a climate entity's operating mode."},
 	{"hvac_action", "HVACAction", "HVACAction is what a climate entity is currently doing, as opposed to what it\nis set to."},
-	{"color_mode", "ColorMode", "ColorMode is a light's color capability. Unlike most mode lists, MQTT does\nconstrain this one: supported_color_modes is schema-validated."},
+	{"color_mode", "ColorMode", "ColorMode is a light's color capability. Valid covers Home Assistant's whole\nColorMode enum, \"unknown\" included; the narrower MQTT whitelist for the json\nschema's supported_color_modes is LoadMQTT's\nPlatforms[\"light\"].Variants[\"json\"].Keys[\"supported_color_modes\"].Allowed."},
 	{"cover_state", "CoverState", "CoverState is a cover's reported state."},
 	{"valve_state", "ValveState", "ValveState is a valve's reported state."},
 	{"lock_state", "LockState", "LockState is a lock's reported state."},

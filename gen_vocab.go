@@ -907,8 +907,10 @@ var validHVACAction = map[HVACAction]struct{}{
 	HVACActionPreheating: {},
 }
 
-// ColorMode is a light's color capability. Unlike most mode lists, MQTT does
-// constrain this one: supported_color_modes is schema-validated.
+// ColorMode is a light's color capability. Valid covers Home Assistant's whole
+// ColorMode enum, "unknown" included; the narrower MQTT whitelist for the json
+// schema's supported_color_modes is LoadMQTT's
+// Platforms["light"].Variants["json"].Keys["supported_color_modes"].Allowed.
 type ColorMode string
 
 const (
