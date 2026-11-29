@@ -62,6 +62,10 @@ Every breaking change carries a **Migration** note.
 
 ### Fixed
 
+- `infrared`'s `Discriminator` is `"schema"`, the key Home Assistant
+  dispatches on; it was `"device_class"`, a key neither variant has. hadiff
+  calls this breaking. **Migration:** select an infrared variant by the
+  payload's `schema`.
 - `script/gen` fails on a vocabulary in `enums.json` that
   `script/internal/vocab` does not list, instead of shipping it without a Go
   type; it already failed on a missing one and on two values mapping to one

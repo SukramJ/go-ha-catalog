@@ -6,6 +6,7 @@ package hacatalog
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -156,7 +157,11 @@ func TestEveryPlatformHasASchema(t *testing.T) {
 
 // TestDispatchingPlatforms pins the two platforms that select a sub-schema
 // instead of validating directly. They are the extractor's sharpest edge: read
-// in the wrong order they yield one key each and look plausible.
+// in the wrong order they yield one key each and look plausible. Both dispatch
+// on `schema` (infrared: 2026.10.4:components/mqtt/infrared.py:76-86). Every
+// dispatching platform must also agree with itself: the discriminator is a key
+// of every variant, required or defaulting to a variant's name, and admits
+// every variant's name where it carries a whitelist.
 func TestDispatchingPlatforms(t *testing.T) {
 	mqtt, err := LoadMQTT()
 	if err != nil {
@@ -168,7 +173,7 @@ func TestDispatchingPlatforms(t *testing.T) {
 		variants      []string
 	}{
 		{"light", "schema", []string{"basic", "json", "template"}},
-		{"infrared", "device_class", []string{"emitter", "receiver"}},
+		{"infrared", "schema", []string{"emitter", "receiver"}},
 	} {
 		schema, ok := mqtt.Platforms[tc.platform]
 		if !ok {
@@ -181,6 +186,22 @@ func TestDispatchingPlatforms(t *testing.T) {
 		for _, variant := range tc.variants {
 			if _, ok := schema.Variants[variant]; !ok {
 				t.Errorf("%s missing variant %q", tc.platform, variant)
+			}
+		}
+	}
+
+	for name, schema := range mqtt.Platforms {
+		for vn, variant := range schema.Variants {
+			key, ok := variant.Keys[schema.Discriminator]
+			if !ok {
+				t.Errorf("%s/%s has no key %q, its platform's discriminator", name, vn, schema.Discriminator)
+				continue
+			}
+			if _, isVariant := schema.Variants[fmt.Sprint(key.Default)]; !key.Required && !isVariant {
+				t.Errorf("%s/%s: discriminator %q is optional with default %v, not a variant", name, vn, schema.Discriminator, key.Default)
+			}
+			if key.Allowed != nil && !slices.Contains(key.Allowed, vn) {
+				t.Errorf("%s/%s: discriminator %q does not admit %q (allowed %q)", name, vn, schema.Discriminator, vn, key.Allowed)
 			}
 		}
 	}
