@@ -127,6 +127,17 @@ of the 2026-11 review).
 Every API break gets a line and a migration note under "Unreleased" in
 `CHANGELOG.md` in the pull request that makes it (decision 4).
 
+The automatic tag judges a release with the tools of the **last release
+tag** (hadiff, `next-version.sh`), never with those of the tree it releases.
+So when `script/hadiff`, `script/internal` or `script/next-version.sh`
+changed since the last release, the tag job's `classify` fails on purpose
+and the release is **cut by hand**: run the current hadiff over the last
+release's `data/` and main's, pick the bump with `next-version.sh`, and push
+an annotated tag whose message carries the report. Before approving an
+automatic tag, read the whole report on the run page (the classify job's
+summary): the data diff, every commit and every non-table file since the
+last release.
+
 `.github/workflows/regenerate-on-ha-release.yml` polls the
 `home-assistant/core` releases API daily and regenerates on a new stable tag
 (CalVer, not a prerelease; a dispatched `tag` must be one too). The tag is

@@ -75,7 +75,7 @@ jobs:
             if [ -n "${NOTES//[[:space:]]/}" ]; then
               echo
               echo '~~~~text'
-              printf '%s\n' "$NOTES" | LC_ALL=C tr -cd '[:print:]\n' | sed 's/~~~/~ ~ ~/g'
+              printf '%s\n' "$NOTES" | tr -d '\000-\010\013-\037\177' | sed 's/~~~/~ ~ ~/g'
               echo '~~~~'
             fi
           } > "$RUNNER_TEMP/release-body.md"

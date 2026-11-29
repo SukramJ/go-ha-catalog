@@ -345,9 +345,6 @@ jobs:
           while read -r f; do cp "$IN/data/$f" "data/$f"; done < script/tables.txt
           cp "$IN/gen_vocab.go" "$IN/hacatalog.go" .
 
-      # One pull request per regeneration, vocabulary-neutral or not. Whether
-      # it also becomes a release is decided after the merge — see
-      # tag-on-regen-merge.yml.
       - name: Check the report is build's
         env:
           REPORT: ${{ needs.build.outputs.report }}
@@ -356,6 +353,9 @@ jobs:
           [ "$(sha256sum "$RUNNER_TEMP/report/hadiff.txt" | cut -d' ' -f1)" = "$REPORT" ] || {
             echo "::error::the report is not the one build produced"; exit 1; }
 
+      # One pull request per regeneration, vocabulary-neutral or not. Whether
+      # it also becomes a release is decided after the merge — see
+      # tag-on-regen-merge.yml.
       - name: Open the regeneration PR
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -404,9 +404,9 @@ jobs:
             echo
             echo "hadiff verdict against main: \`${BUMP}\`"
             echo
-            echo '```'
-            cat "$RUNNER_TEMP/report/hadiff.txt"
-            echo '```'
+            echo '~~~~text'
+            tr -d '\000-\010\013-\037\177' < "$RUNNER_TEMP/report/hadiff.txt" | sed 's/~~~/~ ~ ~/g'
+            echo '~~~~'
             echo
             echo "After the merge, \`tag-on-regen-merge.yml\` classifies everything since the"
             echo "last release; if the vocabulary moved, the tag waits for the owner's"

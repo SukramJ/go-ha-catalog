@@ -141,14 +141,23 @@ jobs:
             echo "bump=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Tools that changed since the last release would judge this one with
+          # the old rules: such a release is cut by hand (CLAUDE.md).
+          if ! git diff --quiet "$BASE" "$SHA" -- script/hadiff script/internal script/next-version.sh; then
+            echo "::error::hadiff or next-version.sh changed since $BASE — tag this release by hand (CLAUDE.md, Versioning and release)"
+            exit 1
+          fi
           T="$RUNNER_TEMP/trusted"
           git worktree add --detach "$T" "$BASE"
-          # hadiff compares directories, so both sides have to be materialised
-          # out of git rather than diffed in place.
+          # hadiff compares directories, so both sides are materialised out of
+          # git, table by table with git show: git archive would follow the
+          # released tree's .gitattributes (export-subst, export-ignore).
           B="$RUNNER_TEMP/before"; A="$RUNNER_TEMP/after"
-          mkdir -p "$B" "$A" "$RUNNER_TEMP/report"
-          git archive "$BASE" data | tar -x -C "$B"
-          git archive "$SHA"  data | tar -x -C "$A"
+          mkdir -p "$B/data" "$A/data" "$RUNNER_TEMP/report"
+          while read -r f; do
+            git show "$BASE:data/$f" > "$B/data/$f" 2>/dev/null || true
+            git show "$SHA:data/$f" > "$A/data/$f"
+          done < <(git show "$SHA:script/tables.txt")
 
           (cd "$T" && go build -o "$RUNNER_TEMP/hadiff" ./script/hadiff)
           # hadiff exits non-zero to signal a verdict, so it must not abort the
@@ -170,13 +179,15 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           # Everything the tag would ship, not only the data: every commit
           # since the last release and the files outside the generated ones.
-          # Printable characters only: key names come from Home Assistant.
+          # No control characters (key names come from Home Assistant; hadiff
+          # quotes those that carry one); UTF-8 units such as µg/m³ stay.
           { echo "Changes since ${BASE}:"; echo;
             "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" || true
             echo; echo "Commits since ${BASE}:"; git log --format='  %h %s' "${BASE}..${SHA}"
             echo; echo "Files changed since ${BASE} besides data/ and gen_vocab.go:"
-            git diff --stat "$BASE" "$SHA" -- . ':(exclude)data' ':(exclude)gen_vocab.go' | sed 's/^/  /'
-          } | LC_ALL=C tr -cd '[:print:]\n' | sed 's/~~~/~ ~ ~/g' > "$RUNNER_TEMP/report/hadiff.txt"
+            git diff --name-status "$BASE" "$SHA" -- . ':(exclude)gen_vocab.go' |
+              grep -vxF -f <(git show "$SHA:script/tables.txt" | sed 's|^|M\tdata/|') | sed 's/^/  /' || true
+          } | tr -d '\000-\010\013-\037\177' | sed 's/~~~/~ ~ ~/g' > "$RUNNER_TEMP/report/hadiff.txt"
           # The owner approves on the run page: the whole report goes there.
           { echo "## Release ${VERSION:-(none)} — ${BUMP} since ${BASE}"; echo; echo '~~~~text';
             cat "$RUNNER_TEMP/report/hadiff.txt"; echo '~~~~'; } >> "$GITHUB_STEP_SUMMARY"

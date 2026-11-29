@@ -50,7 +50,9 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"sukramj.dev/go-ha-catalog/script/internal/vocab"
 )
@@ -366,6 +368,11 @@ func walk(path string, a, b any, f *facts) {
 			return
 		}
 		join := func(k string) string {
+			// A key is data from the extraction: one carrying a control
+			// character is quoted, so it cannot add lines to the report.
+			if strings.ContainsFunc(k, unicode.IsControl) {
+				k = strconv.Quote(k)
+			}
 			if strings.HasSuffix(path, ":") {
 				return path + " " + k
 			}

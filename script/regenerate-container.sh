@@ -61,6 +61,7 @@ podman) USERFLAGS=(--userns=keep-id) ;;
 *)
 	if "$ENGINE" info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then
 		USERFLAGS=(--user 0:0)
+		ROOTLESS_DOCKER=1
 	else
 		USERFLAGS=(--user "$(id -u):$(id -g)")
 	fi
@@ -77,9 +78,13 @@ fi
 # A fresh volume is root-owned; hand it to the calling user once.
 "$ENGINE" volume inspect "$VOLUME" >/dev/null 2>&1 || {
 	"$ENGINE" volume create "$VOLUME" >/dev/null
-	ROOTFLAGS=()
-	[ "$(basename "$ENGINE")" = podman ] && ROOTFLAGS=(--userns=keep-id --user 0)
-	"$ENGINE" run --rm "${ROOTFLAGS[@]}" -v "$VOLUME:/venv" "$IMAGE" chown "$(id -u):$(id -g)" /venv
+	# Under rootless docker container root already is the caller, who owns
+	# the fresh volume; a chown to the caller's uid would hand it to a sub-UID.
+	if [ -z "${ROOTLESS_DOCKER:-}" ]; then
+		ROOTFLAGS=()
+		[ "$(basename "$ENGINE")" = podman ] && ROOTFLAGS=(--userns=keep-id --user 0)
+		"$ENGINE" run --rm "${ROOTFLAGS[@]}" -v "$VOLUME:/venv" "$IMAGE" chown "$(id -u):$(id -g)" /venv
+	fi
 }
 
 echo "installing Home Assistant $TAG's requirements into volume $VOLUME (slow the first time)"

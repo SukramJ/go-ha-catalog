@@ -27,9 +27,9 @@ BUMP="${1:?usage: script/next-version.sh <major|minor|none|--latest>}"
 # v0.9.0-test) would otherwise sort first and either break the arithmetic or
 # make the next release skip versions.
 LATEST="$(git tag --list 'v0.*' --sort=-v:refname | grep -E '^v0\.[0-9]+\.[0-9]+$' | head -1 || true)"
-# --latest prints the last plain release tag (empty when there is none): the
-# base tag-on-regen-merge.yml classifies against, so a release's report covers
-# everything since the previous release, not one merge.
+# --latest prints the last plain release tag (empty when there is none), for
+# people. tag-on-regen-merge.yml inlines the same filter twice (classify and
+# tag) so that nothing of the released tree runs: keep the three in step.
 if [ "$BUMP" = "--latest" ]; then
 	echo "$LATEST"
 	exit 0

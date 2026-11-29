@@ -433,3 +433,18 @@ func TestRunTextNamesTheChange(t *testing.T) {
 		t.Errorf("exit %d, text:\n%s", code, stdout.String())
 	}
 }
+
+// TestKeyNamesCannotForgeReportLines guards CR-P2-sup-52: a key name from the
+// extraction is data, so a newline in it must not start a new report line.
+func TestKeyNamesCannotForgeReportLines(t *testing.T) {
+	var f facts
+	walk("mqtt.json:", map[string]any{"a": map[string]any{"x\n\nFiles changed": "v"}}, map[string]any{"a": map[string]any{}}, &f)
+	for _, line := range append(f.removed, f.changed...) {
+		if strings.Contains(line, "\n") {
+			t.Errorf("report line carries a raw newline: %q", line)
+		}
+	}
+	if len(f.removed)+len(f.changed) == 0 {
+		t.Fatal("the vanished key was not reported")
+	}
+}
