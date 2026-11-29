@@ -93,6 +93,33 @@ func TestEveryTableDecodes(t *testing.T) {
 	}
 }
 
+// TestEveryTableDecodesWithoutLoss decodes each table into its accessor's type
+// with unknown fields refused: encoding/json drops a field the Go type lacks,
+// so a new upstream field would otherwise vanish from every Load* result while
+// staying reachable only through ReadFile.
+func TestEveryTableDecodesWithoutLoss(t *testing.T) {
+	strict := func(name string, into any) {
+		t.Helper()
+		raw, err := ReadFile(name)
+		if err != nil {
+			t.Fatalf("ReadFile(%q): %v", name, err)
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(into); err != nil {
+			t.Errorf("%s does not fit its Go type: %v", name, err)
+		}
+	}
+	strict("mqtt.json", new(MQTT))
+	strict("relations.json", new(Relations))
+	strict("units.json", new(Units))
+	strict("sensor.json", new(Sensor))
+	strict("device_classes.json", new(map[string][]string))
+	strict("icons.json", new(map[string]map[string]Icon))
+	strict("features.json", new(map[string]map[string]int))
+	strict("enums.json", new(map[string][]string))
+}
+
 // TestEveryPlatformHasASchema is the completeness check that matters: a
 // platform present in SupportedComponents but missing from Platforms would let
 // a consumer publish an unvalidated component.

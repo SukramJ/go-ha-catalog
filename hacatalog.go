@@ -187,6 +187,11 @@ type Icon struct {
 	Default string            `json:"default"`
 	State   map[string]string `json:"state,omitempty"`
 	Range   map[string]string `json:"range,omitempty"`
+	// StateAttributes holds the icons of one state attribute's values, keyed
+	// by the attribute (climate's "fan_mode", "hvac_action"), each again a
+	// default with per-value overrides. At this snapshot only a domain's "_"
+	// entry carries it.
+	StateAttributes map[string]Icon `json:"state_attributes,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
