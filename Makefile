@@ -19,8 +19,10 @@ export CGO_ENABLED := 0
 # Path to a local home-assistant/core checkout for catalog regeneration.
 HA_CORE ?= ../core
 
-# Tool versions: the same pins as the lint job in .github/workflows/ci.yml.
-# Bump both together; Dependabot tracks neither.
+# Tool versions: the only place they are pinned; Dependabot tracks neither.
+# ci.yml installs both through `make setup`, and script/stamp.sh reads
+# GOFUMPT_VERSION from this line with sed, so keep its shape
+# (`GOFUMPT_VERSION ?= vX.Y.Z`). TestGofumptHasOnePin fails a second pin.
 GOFUMPT_VERSION       ?= v0.11.0
 GOLANGCI_LINT_VERSION ?= v2.14.0
 
