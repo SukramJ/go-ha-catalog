@@ -37,7 +37,8 @@ const SnapshotVersion = "2026.10.4"
 
 // SnapshotRef is the exact core checkout the generator ran against, as
 // `git describe --tags` reported it. It exists to diagnose drift: two catalogs
-// can share a SnapshotVersion and still differ if one was cut from a beta.
+// can share a SnapshotVersion and still differ if one was cut from a commit
+// past the release tag ("2026.10.4-3-gabc1234").
 const SnapshotRef = "2026.10.4"
 
 // The `all:` prefix is required. Without it `go:embed` silently skips files

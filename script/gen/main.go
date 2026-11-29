@@ -67,13 +67,15 @@ type snapshot struct {
 	Ref     string `json:"ref"`
 }
 
-// The shapes a snapshot stamp may take: Home Assistant's CalVer (with a beta
-// or dev suffix for a checkout between releases) and what `git describe
-// --tags` prints for it ("2026.10.4", "2026.10.4-3-gabc1234", "-dirty"). The
-// same patterns are pinned for the stamped constants in hacatalog_test.go.
+// The shapes a snapshot stamp may take: a stable Home Assistant CalVer (the
+// pipeline skips betas) and what `git describe --tags` prints for it
+// ("2026.10.4", "2026.10.4-3-gabc1234", "-dirty"), at most 64 characters. They
+// are the strict pair script/extract.py writes the stamp with and
+// script/stamp.sh checks it against; hacatalog_test.go pins the same pair for
+// the stamped constants.
 var (
-	versionPattern = regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+((b|rc)\d+|\.dev\d+)?$`)
-	refPattern     = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$`)
+	versionPattern = regexp.MustCompile(`^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$`)
+	refPattern     = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
 )
 
 // check rejects a stamp outside those shapes. An empty ref is allowed: the

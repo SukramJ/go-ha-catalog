@@ -398,8 +398,8 @@ func TestSnapshotConstantsMatchTheData(t *testing.T) {
 // Home Assistant's CalVer and a `git describe --tags` of it. The patterns are
 // script/gen's (snapshot.check), which refuses any other stamp.
 func TestSnapshotStampsAreWellFormed(t *testing.T) {
-	version := regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+((b|rc)\d+|\.dev\d+)?$`)
-	ref := regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$`)
+	version := regexp.MustCompile(`^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$`)
+	ref := regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
 	if !version.MatchString(SnapshotVersion) {
 		t.Errorf("SnapshotVersion = %q, not a Home Assistant CalVer", SnapshotVersion)
 	}

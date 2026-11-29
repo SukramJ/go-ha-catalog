@@ -124,12 +124,15 @@ func TestUnreadableDataFails(t *testing.T) {
 }
 
 // TestSnapshotStampIsChecked: gen writes the version into gen_vocab.go's
-// header, so a stamp outside the CalVer and git-describe shapes stops it.
+// header, so a stamp outside the CalVer and git-describe shapes stops it. The
+// shapes are the strict pair script/extract.py writes and script/stamp.sh
+// checks: a plain release CalVer and a ref of at most 64 characters.
 func TestSnapshotStampIsChecked(t *testing.T) {
+	ref64 := "2026.10.4-" + strings.Repeat("a", 54)
 	for _, snap := range []string{
 		`{"version":"2026.10.4","ref":"2026.10.4-3-gabc1234-dirty"}`,
-		`{"version":"2026.12.0.dev0","ref":""}`,
-		`{"version":"2026.11.0b3","ref":"2026.11.0b3"}`,
+		`{"version":"2026.10.4","ref":""}`,
+		`{"version":"2026.10.4","ref":"` + ref64 + `"}`,
 	} {
 		dir := dataCopy(t, nil)
 		writeSnapshot(t, dir, snap)
@@ -144,6 +147,10 @@ func TestSnapshotStampIsChecked(t *testing.T) {
 		`{"version":"2026.10.4","ref":"a\"b"}`,
 		`{"version":"2026.10.4","ref":"tags/2026.10.4"}`,
 		`{"version":"2026.10.4","ref":"-x"}`,
+		`{"version":"2026.12.0.dev0","ref":""}`,
+		`{"version":"2026.11.0b3","ref":"2026.11.0b3"}`,
+		`{"version":"2026.11.0rc1","ref":""}`,
+		`{"version":"2026.10.4","ref":"` + ref64 + `a"}`,
 	} {
 		dir := dataCopy(t, nil)
 		writeSnapshot(t, dir, snap)

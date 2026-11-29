@@ -70,8 +70,8 @@ Two decoupled schemes, as in
   auto-merge rather than rely on a major bump.
 - `SnapshotVersion` is Home Assistant's **CalVer** (`2026.9.1`) — an upstream
   CalVer can never be a Go major version. `SnapshotRef` records the exact
-  checkout, so a catalog cut from a beta is distinguishable from one cut from
-  the matching release.
+  checkout, so a catalog cut from a commit past a release tag is
+  distinguishable from one cut from the release itself.
 
 ## Regeneration
 
