@@ -446,7 +446,7 @@ func TestGeneratedPlatformsMatchTheTable(t *testing.T) {
 		t.Fatalf("LoadMQTT: %v", err)
 	}
 	if len(Platforms()) != len(mqtt.SupportedComponents) {
-		t.Fatalf("generated Platforms has %d entries, table has %d — run `make regenerate`",
+		t.Fatalf("generated Platforms has %d entries, table has %d — run `make generate`",
 			len(Platforms()), len(mqtt.SupportedComponents))
 	}
 	for _, p := range Platforms() {
@@ -482,7 +482,7 @@ func TestGeneratedVocabulariesMatchEnums(t *testing.T) {
 		}
 		for _, v := range values {
 			if !tc.valid(v) {
-				t.Errorf("%s: %q is in the table but not generated — run `make regenerate`", tc.key, v)
+				t.Errorf("%s: %q is in the table but not generated — run `make generate`", tc.key, v)
 			}
 		}
 	}
