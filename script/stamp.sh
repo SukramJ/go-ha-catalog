@@ -14,7 +14,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-GOFUMPT="${GOFUMPT:-go run mvdan.cc/gofumpt@v0.11.0}"
+# The pin has one home, the Makefile's GOFUMPT_VERSION; read it from there.
+GOFUMPT_VERSION="$(sed -n 's/^GOFUMPT_VERSION[[:space:]]*?\{0,1\}=[[:space:]]*\(v[0-9][0-9.]*\)$/\1/p' "$ROOT/Makefile")"
+[ -n "$GOFUMPT_VERSION" ] || { echo "Makefile: GOFUMPT_VERSION not found" >&2; exit 1; }
+GOFUMPT="${GOFUMPT:-go run mvdan.cc/gofumpt@$GOFUMPT_VERSION}"
 
 SNAP="$ROOT/data/snapshot.json"
 VERSION="$(jq -er '.version' "$SNAP")"
