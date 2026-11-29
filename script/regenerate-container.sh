@@ -51,12 +51,20 @@ esac
 IMAGE="go-ha-catalog-regen:local"
 "$ENGINE" build -q -t "$IMAGE" -f "$ROOT/script/Dockerfile.regen" "$ROOT/script" >/dev/null
 VOLUME="ha-catalog-venv-${SHA:0:12}"
-# Rootless podman maps the caller to root inside the container; keep-id
-# maps them to their own uid instead, so the bind mounts stay writable.
-# Docker (rootful or rootless) takes the uid directly.
+# Who owns the bind mounts inside the container depends on the engine:
+# rootless podman maps the caller to root, keep-id maps them to their own
+# uid; rootless docker maps container root to the caller, so root inside is
+# the caller outside (and still unprivileged on the host); rootful docker
+# takes the caller's uid directly.
 case "$(basename "$ENGINE")" in
 podman) USERFLAGS=(--userns=keep-id) ;;
-*) USERFLAGS=(--user "$(id -u):$(id -g)") ;;
+*)
+	if "$ENGINE" info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then
+		USERFLAGS=(--user 0:0)
+	else
+		USERFLAGS=(--user "$(id -u):$(id -g)")
+	fi
+	;;
 esac
 HARDEN=(--rm "${USERFLAGS[@]}" --read-only --tmpfs /tmp -e HOME=/tmp --cap-drop=ALL)
 # no-new-privileges breaks every exec under some engines (the snap-packaged

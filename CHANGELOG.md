@@ -39,7 +39,7 @@ Every breaking change carries a **Migration** note.
   hadiff calls this breaking. **Migration:** treat `""` as "no unit" (Home
   Assistant's `None`).
 - The schema tables carry Home Assistant's `Exclusive`/`Inclusive` groups:
-  `SchemaKey.Exclusive`/`Inclusive` are filled on every platform and on the
+  `SchemaKey.Exclusive`/`Inclusive` are filled where Home Assistant declares one (every entity platform) and on the
   common entity and device-discovery schemas. hadiff calls the appearing
   groups breaking. **Migration:** none for a reader that ignores the fields;
   a validator built on the tables now refuses what Home Assistant refuses.

@@ -74,9 +74,9 @@ jobs:
             NOTES="$(git tag -l --format='%(contents:body)' "${GITHUB_REF_NAME}")"
             if [ -n "${NOTES//[[:space:]]/}" ]; then
               echo
-              echo '```'
-              echo "$NOTES"
-              echo '```'
+              echo '~~~~text'
+              printf '%s\n' "$NOTES" | LC_ALL=C tr -cd '[:print:]\n' | sed 's/~~~/~ ~ ~/g'
+              echo '~~~~'
             fi
           } > "$RUNNER_TEMP/release-body.md"
           cat "$RUNNER_TEMP/release-body.md"
