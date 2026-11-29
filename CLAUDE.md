@@ -113,11 +113,13 @@ Module tags are SemVer, held in v0 (`script/next-version.sh`);
 `SnapshotVersion` is HA's CalVer. hadiff's verdict sets the bump: **breaking**
 — a generated constant removed or changed in value, a data-only fact
 removed (a table key, a list member such as a unit, a whole table, a
-`required` flip), or a constraint tightened (a key added as required, an
-`allowed` list appearing, a changed `type` or `discriminator`, an
-`exclusive`/`inclusive` group appearing or changing, any change to a
-`*required_one_of` list) — bumps the **minor** (`v0.4.0` → `v0.5.0`);
-**additive** — new constants, new keys, changed defaults — bumps the patch. In v0 a breaking
+`required` flip), or a constraint tightened (a key added as required to an
+object that had keys, an `allowed` list appearing, a changed `type` or
+`discriminator`, an `exclusive`/`inclusive` group appearing or changing, a
+`*required_one_of` list appearing or changing unless it is or becomes empty)
+— bumps the **minor** (`v0.4.0` → `v0.5.0`); **additive** — new constants,
+new keys, changed defaults, a constraint that vanished — bumps the patch.
+In v0 a breaking
 change is therefore not a major bump, and consumers' `dependabot-auto-merge`
 does not hold it back by itself: the gate is each consumer's explicit
 exclusion of go-ha-catalog from auto-merge, and the owner's approval of the

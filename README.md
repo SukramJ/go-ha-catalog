@@ -67,9 +67,14 @@ Two decoupled schemes, as in
 
 - Module tags are **SemVer**, held in v0. A breaking catalog change — a
   removed or re-valued constant (a compile error or a silent meaning change
-  for consumers), or a removed data fact such as a schema key, a unit or a
-  `required` flip — bumps the minor (`v0.4.0` → `v0.5.0`); an additive change
-  bumps the patch. Consumers therefore exclude go-ha-catalog from Dependabot
+  for consumers), a removed data fact such as a schema key, a unit or a
+  `required` flip, or a tightened constraint (a key added as required to an
+  object that had keys, an `allowed` list appearing, a changed `type` or
+  `discriminator`, an `exclusive`/`inclusive` group appearing or changing, a
+  `*required_one_of` list appearing or changing unless it is or becomes
+  empty) — bumps the minor (`v0.4.0` → `v0.5.0`); an additive change — new
+  constants, new keys, changed defaults, a constraint that vanished — bumps
+  the patch. Consumers therefore exclude go-ha-catalog from Dependabot
   auto-merge rather than rely on a major bump.
 - `SnapshotVersion` is Home Assistant's **CalVer** (`2026.9.1`) — an upstream
   CalVer can never be a Go major version. `SnapshotRef` records the exact
