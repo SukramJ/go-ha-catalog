@@ -6,15 +6,19 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/format"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"sukramj.dev/go-ha-catalog/script/internal/vocab"
 )
 
 // values splits a fuzz input into a vocabulary: one value per line. A value
@@ -25,22 +29,6 @@ func values(raw string) []string {
 		return nil
 	}
 	return strings.Split(raw, "\n")
-}
-
-// quiet sends writeType's collision warnings to the null device for the
-// duration of a fuzz run; millions of them would bury the fuzzer's output.
-func quiet(f *testing.F) {
-	f.Helper()
-	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-	if err != nil {
-		f.Fatalf("open %s: %v", os.DevNull, err)
-	}
-	saved := os.Stderr
-	os.Stderr = null
-	f.Cleanup(func() {
-		os.Stderr = saved
-		_ = null.Close()
-	})
 }
 
 // seedEnums adds every committed vocabulary as a seed, so the fuzzer starts
@@ -55,19 +43,25 @@ func seedEnums(f *testing.F, add func(vocabulary string)) {
 	if err := json.Unmarshal(raw, &enums); err != nil {
 		f.Fatalf("decode enums.json: %v", err)
 	}
-	for _, v := range vocabs {
-		add(strings.Join(enums[v.key], "\n"))
+	for _, v := range vocab.List {
+		add(strings.Join(enums[v.Key], "\n"))
 	}
 }
 
-// generated runs writeType the way main does (writeType, then gofmt) and
-// returns the constants it declared, name to value, and the keys of the
-// valid<Name> map. It fails the test when the output is not Go.
-func generated(t *testing.T, name string, vals []string) (consts map[string]string, valid map[string]bool) {
+// generated runs the generator's steps for one vocabulary the way main does
+// (vocab.Constants, writeType, then gofmt) and returns the constants it
+// declared, name to value, and the keys of the valid<Name> map. It returns the
+// collision error when the generator refuses the vocabulary, and fails the
+// test when the output is not Go.
+func generated(t *testing.T, name string, vals []string) (consts map[string]string, valid map[string]bool, err error) {
 	t.Helper()
+	list, err := vocab.Constants(name, vals)
+	if err != nil {
+		return nil, nil, err
+	}
 	var b bytes.Buffer
 	b.WriteString("package hacatalog\n\n")
-	writeType(&b, name, "doc", vals)
+	writeType(&b, name, "doc", list)
 	src, err := format.Source(b.Bytes())
 	if err != nil {
 		t.Fatalf("writeType(%q) is not Go: %v", vals, err)
@@ -112,15 +106,30 @@ func generated(t *testing.T, name string, vals []string) (consts map[string]stri
 			}
 		}
 	}
-	return consts, valid
+	return consts, valid, nil
+}
+
+// collides reports whether err is the generator's refusal and two of vals
+// really do share the identifier it names.
+func collides(t *testing.T, err error, name string, vals []string) {
+	t.Helper()
+	var ce *vocab.CollisionError
+	if !errors.As(err, &ce) {
+		t.Fatalf("generator failed with %v, want a *vocab.CollisionError", err)
+	}
+	if ce.Values[0] == ce.Values[1] ||
+		vocab.ConstName(name, ce.Values[0]) != ce.Name || vocab.ConstName(name, ce.Values[1]) != ce.Name ||
+		!slices.Contains(vals, ce.Values[0]) || !slices.Contains(vals, ce.Values[1]) {
+		t.Fatalf("collision %v is not a collision of %q", ce, vals)
+	}
 }
 
 // FuzzWriteType pins that whatever values the extractor writes into
-// enums.json, script/gen emits Go that compiles, declares each constant once
-// as an exported identifier, lists exactly the declared constants as valid,
-// and drops a value only when its identifier collides with a kept one.
+// enums.json, script/gen either refuses them with a real identifier collision
+// or emits Go that compiles, declares each constant once as an exported
+// identifier, lists exactly the declared constants as valid, and keeps every
+// value.
 func FuzzWriteType(f *testing.F) {
-	quiet(f)
 	seedEnums(f, func(v string) { f.Add(v) })
 	f.Add("")
 	f.Add("pm2.5\npm25\nPM25")
@@ -129,7 +138,11 @@ func FuzzWriteType(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, raw string) {
 		vals := values(raw)
-		consts, valid := generated(t, "Vocab", vals)
+		consts, valid, err := generated(t, "Vocab", vals)
+		if err != nil {
+			collides(t, err, "Vocab", vals)
+			return
+		}
 		for name := range consts {
 			if !token.IsIdentifier(name) || !token.IsExported(name) {
 				t.Errorf("constant %q is not an exported identifier", name)
@@ -147,23 +160,20 @@ func FuzzWriteType(f *testing.F) {
 		}
 		for _, v := range vals {
 			if !kept[v] {
-				if _, ok := consts["Vocab"+ident(v)]; !ok {
-					t.Errorf("value %q dropped without a colliding constant", v)
-				}
+				t.Errorf("value %q dropped", v)
 			}
 		}
 	})
 }
 
 // FuzzAdditiveKeepsConstants pins the contract between script/gen and
-// script/hadiff: hadiff calls a regeneration "additive" (a minor bump that
-// consumers auto-merge) when no value disappeared from a vocabulary
-// (hadiff/main.go, load and diff). That is only safe if every constant the
-// old catalog declared still exists in the new one with the same value —
-// otherwise a minor bump silently changes what a constant means or what
-// Valid accepts.
+// script/hadiff: hadiff calls a regeneration "additive" when no value
+// disappeared from a vocabulary. That is only safe if every constant the old
+// catalog declared still exists in the new one with the same value — otherwise
+// a patch release silently changes what a constant means or what Valid
+// accepts. Where an added value would collide with an old one, the generator
+// must refuse the new catalog instead.
 func FuzzAdditiveKeepsConstants(f *testing.F) {
-	quiet(f)
 	seedEnums(f, func(v string) { f.Add(v, "") })
 	f.Add("power\nenergy", "apparent_power")
 	f.Add("heat\ncool", "heat_cool")
@@ -171,8 +181,16 @@ func FuzzAdditiveKeepsConstants(f *testing.F) {
 	f.Fuzz(func(t *testing.T, oldRaw, extra string) {
 		oldVals := values(oldRaw)
 		newVals := append(values(oldRaw), values(extra)...)
-		oldConsts, _ := generated(t, "Vocab", oldVals)
-		newConsts, _ := generated(t, "Vocab", newVals)
+		oldConsts, _, err := generated(t, "Vocab", oldVals)
+		if err != nil {
+			collides(t, err, "Vocab", oldVals)
+			return
+		}
+		newConsts, _, err := generated(t, "Vocab", newVals)
+		if err != nil {
+			collides(t, err, "Vocab", newVals)
+			return
+		}
 		for name, v := range oldConsts {
 			got, ok := newConsts[name]
 			switch {

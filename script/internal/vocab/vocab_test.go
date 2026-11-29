@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT
+// Copyright (C) 2026 go-ha-catalog authors.
+
+package vocab
+
+import (
+	"errors"
+	"go/token"
+	"testing"
+)
+
+// TestCollisionIsAnError pins the generator's refusal: "heat-cool" beside
+// "heat_cool" would leave one constant whose value depends on sort order, so
+// an added value could silently re-point HVACModeHeatCool.
+func TestCollisionIsAnError(t *testing.T) {
+	_, err := Constants("HVACMode", []string{"heat_cool", "heat-cool"})
+	var ce *CollisionError
+	if !errors.As(err, &ce) {
+		t.Fatalf("Constants = %v, want a *CollisionError", err)
+	}
+	if ce.Name != "HVACModeHeatCool" || ce.Values != [2]string{"heat-cool", "heat_cool"} {
+		t.Errorf("collision = %+v", ce)
+	}
+}
+
+// TestRepeatedValueIsOneConstant: a value listed twice is not a collision.
+func TestRepeatedValueIsOneConstant(t *testing.T) {
+	got, err := Constants("Platform", []string{"sensor", "light", "sensor"})
+	if err != nil {
+		t.Fatalf("Constants: %v", err)
+	}
+	want := []Constant{{"PlatformLight", "light"}, {"PlatformSensor", "sensor"}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("Constants = %v, want %v", got, want)
+	}
+}
+
+// TestLeadingDigitNeedsNoGuard pins why Ident has no leading-digit rule: every
+// identifier is behind a type name, so a value starting with a digit (Latin or
+// not) still yields an exported identifier.
+func TestLeadingDigitNeedsNoGuard(t *testing.T) {
+	for _, v := range []string{"1", "2g", "٣x", "", "--"} {
+		name := ConstName("Vocab", v)
+		if !token.IsIdentifier(name) || !token.IsExported(name) {
+			t.Errorf("ConstName(%q) = %q, not an exported identifier", v, name)
+		}
+	}
+	if got := Ident("pm2.5"); got != "Pm25" {
+		t.Errorf(`Ident("pm2.5") = %q, want "Pm25"`, got)
+	}
+}
