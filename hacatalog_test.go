@@ -310,7 +310,7 @@ func TestExclusiveAndInclusiveGroups(t *testing.T) {
 		{"image", "image_topic", true, []string{"image_topic", "url_topic"}},
 		{"fan", "preset_modes", false, []string{"preset_mode_command_topic", "preset_modes"}},
 		{"climate", "preset_modes", false, []string{"preset_mode_command_topic", "preset_modes"}},
-		{"humidifier", "available_modes", false, []string{"available_modes", "mode_command_topic"}},
+		{"humidifier", "available_modes", false, []string{"mode_command_topic", "modes"}},
 	} {
 		for _, key := range tc.keys {
 			entry := mqtt.Platforms[tc.platform].Keys[key]
