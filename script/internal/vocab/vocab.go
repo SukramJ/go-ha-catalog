@@ -66,7 +66,7 @@ var List = []Vocab{
 var initialisms = map[string]string{
 	"aqi": "AQI", "co": "CO", "co2": "CO2", "cpu": "CPU", "gps": "GPS",
 	"hvac": "HVAC", "id": "ID", "ip": "IP", "no": "NO", "no2": "NO2",
-	"nox": "NOx", "o3": "O3", "ph": "PH", "pm1": "PM1", "pm10": "PM10",
+	"nox": "NOx", "o3": "O3", "ph": "PH", "pm1": "PM1", "pm10": "PM10", "pm4": "PM4",
 	"pm25": "PM25", "ppm": "PPM", "so2": "SO2", "tv": "TV", "url": "URL",
 	"uv": "UV", "vocs": "VOCs", "ac": "AC", "dc": "DC",
 }

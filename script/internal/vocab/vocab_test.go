@@ -4,8 +4,13 @@
 package vocab
 
 import (
+	"encoding/json"
 	"errors"
 	"go/token"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -47,5 +52,35 @@ func TestLeadingDigitNeedsNoGuard(t *testing.T) {
 	}
 	if got := Ident("pm2.5"); got != "Pm25" {
 		t.Errorf(`Ident("pm2.5") = %q, want "Pm25"`, got)
+	}
+}
+
+// TestParticulateSizesAreInitialisms pins the PM spelling for every particulate
+// size the committed vocabularies carry: PM1, PM10 and PM25 beside a lone Pm4
+// is the drift a new size brings when initialisms is not extended with it.
+func TestParticulateSizesAreInitialisms(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "data", "enums.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enums := map[string][]string{}
+	if err := json.Unmarshal(raw, &enums); err != nil {
+		t.Fatal(err)
+	}
+	pm := regexp.MustCompile(`^pm\d+$`)
+	seen := 0
+	for key, values := range enums {
+		for _, v := range values {
+			if !pm.MatchString(v) {
+				continue
+			}
+			seen++
+			if got := Ident(v); got != strings.ToUpper(v) {
+				t.Errorf("%s: Ident(%q) = %q, want %q — add it to initialisms", key, v, got, strings.ToUpper(v))
+			}
+		}
+	}
+	if seen == 0 {
+		t.Error("no pm<size> value in enums.json — has Home Assistant renamed them?")
 	}
 }
