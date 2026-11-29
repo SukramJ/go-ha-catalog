@@ -188,6 +188,67 @@ func TestRequiredFlipIsBreaking(t *testing.T) {
 	wantVerdict(t, classify(t, b, a), "breaking", "major")
 }
 
+// wantChanged checks the breaking data changes that are not removals.
+func wantChanged(t *testing.T, res result, want ...string) {
+	t.Helper()
+	wantVerdict(t, res, "breaking", "major")
+	if !slices.Equal(res.ChangedData, want) {
+		t.Errorf("changed_data = %q, want %q", res.ChangedData, want)
+	}
+}
+
+// TestKeyAddedAsRequiredIsBreaking is the mirror of the required flip: every
+// payload valid yesterday lacks the new key and is refused today. A new
+// optional key stays additive.
+func TestKeyAddedAsRequiredIsBreaking(t *testing.T) {
+	enums := map[string][]string{}
+	a := write(t, nil, enums, `{"platforms":{"sensor":{"keys":{"state_topic":{"required":true}}}}}`)
+	b := write(t, nil, enums, `{"platforms":{"sensor":{"keys":{"state_topic":{"required":true},"unit":{"required":false},"name":{"required":true}}}}}`)
+
+	wantChanged(t, classify(t, a, b), "relations.json: platforms.sensor.keys.name added as required")
+	// A whole new platform is new data, not a new demand on existing payloads.
+	c := write(t, nil, enums, `{"platforms":{"sensor":{"keys":{"state_topic":{"required":true}}},"siren":{"keys":{"command_topic":{"required":true}}}}}`)
+	wantVerdict(t, classify(t, a, c), "additive", "minor")
+}
+
+// TestNewConstraintIsBreaking: a value whitelist appearing on a key, a changed
+// type, and a changed discriminator each refuse payloads that passed before.
+// A wider whitelist and a type where none was recorded stay additive.
+func TestNewConstraintIsBreaking(t *testing.T) {
+	enums := map[string][]string{}
+	a := write(t, nil, enums, `{"p":{"discriminator":"device_class","variants":{},"keys":{"mode":{"required":false},"step":{"required":false,"type":"int"},"q":{"required":false,"allowed":["0","1"]},"r":{"required":false}}}}`)
+	b := write(t, nil, enums, `{"p":{"discriminator":"schema","variants":{},"keys":{"mode":{"required":false,"allowed":["auto","box"]},"step":{"required":false,"type":"float"},"q":{"required":false,"allowed":["0","1","2"]},"r":{"required":false,"type":"str"}}}}`)
+
+	wantChanged(t, classify(t, a, b),
+		`relations.json: p.discriminator changed "device_class" -> "schema"`,
+		`relations.json: p.keys.mode.allowed added ["auto","box"]`,
+		`relations.json: p.keys.step.type changed "int" -> "float"`,
+	)
+}
+
+// TestConstraintGroupsAreBreaking pins the shapes the schema tables carry for
+// Home Assistant's Exclusive/Inclusive markers and the bundle's one-of rule:
+// `"exclusive": "<group>"` and `"inclusive": "<group>"` on a schema key, and a
+// `*required_one_of` list of key groups. Each appearing or changing refuses
+// payloads that passed before. An exclusive or inclusive group vanishing
+// only loosens what Home Assistant accepts and is additive.
+func TestConstraintGroupsAreBreaking(t *testing.T) {
+	enums := map[string][]string{}
+	a := write(t, nil, enums, `{"device_discovery_required_one_of":[["components"]],"keys":{"availability":{"required":false},"availability_topic":{"required":false},"preset_modes":{"required":false,"inclusive":"preset"}}}`)
+	b := write(t, nil, enums, `{"device_discovery_required_one_of":[["child_devices","components"]],"bundle_required_one_of":[["a","b"]],"keys":{"availability":{"required":false,"exclusive":"availability"},"availability_topic":{"required":false,"exclusive":"availability"},"preset_modes":{"required":false,"inclusive":"presets"}}}`)
+
+	wantChanged(t, classify(t, a, b),
+		`relations.json: bundle_required_one_of added [["a","b"]]`,
+		`relations.json: device_discovery_required_one_of changed [["components"]] -> [["child_devices","components"]]`,
+		`relations.json: keys.availability.exclusive added "availability"`,
+		`relations.json: keys.availability_topic.exclusive added "availability"`,
+		`relations.json: keys.preset_modes.inclusive changed "preset" -> "presets"`,
+	)
+	c := write(t, nil, enums, `{"keys":{"availability":{"required":false,"exclusive":"availability"},"preset_modes":{"required":false,"inclusive":"preset"}}}`)
+	d := write(t, nil, enums, `{"keys":{"availability":{"required":false},"preset_modes":{"required":false}}}`)
+	wantVerdict(t, classify(t, c, d), "additive", "minor")
+}
+
 // TestRemovedUnitIsBreaking: a unit gone from a device class's list, or an
 // ambiguous-unit rewrite gone, is a fact consumers validate against.
 func TestRemovedUnitIsBreaking(t *testing.T) {
@@ -287,11 +348,11 @@ func TestRunExitCodesAndJSON(t *testing.T) {
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		want := []string{"added", "bump", "changed", "data_changed", "removed", "removed_data", "verdict"}
+		want := []string{"added", "bump", "changed", "changed_data", "data_changed", "removed", "removed_data", "verdict"}
 		if !slices.Equal(keys, want) {
 			t.Errorf("JSON keys = %v, want %v", keys, want)
 		}
-		for _, k := range []string{"added", "removed", "changed", "removed_data"} {
+		for _, k := range []string{"added", "removed", "changed", "removed_data", "changed_data"} {
 			if _, ok := out[k].([]any); !ok {
 				t.Errorf("%s = %#v, want a list (never null)", k, out[k])
 			}

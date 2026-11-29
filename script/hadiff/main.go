@@ -16,12 +16,18 @@
 //   - a data-only fact disappeared: an object key in any table (a schema key,
 //     a device class, an abbreviation, an ambiguous unit), a member of a list
 //     (a unit, a state class), a whole table file, or a schema key's
-//     `required` flag flipped in either direction.
+//     `required` flag flipped in either direction;
+//   - a constraint tightened on something that already existed (changed_data):
+//     a key added to an existing schema with `required: true`, an `allowed`
+//     whitelist appearing on a key, a changed `type` or `discriminator`, an
+//     `exclusive` or `inclusive` group appearing on or changing for a key,
+//     and any change to a `*required_one_of` list of key groups.
 //
-// Everything else — a new key, a changed default, a changed icon — is
-// additive: data a consumer looks up at runtime that no longer-standing fact
-// contradicts. Defaults churn between Home Assistant releases and are left out
-// on purpose.
+// Everything else — a new key, a changed default, a changed icon, a wider
+// whitelist, a `type` where none was recorded, an exclusive or inclusive group
+// that vanished — is additive: data a consumer looks up at runtime that no
+// longer-standing fact contradicts. Defaults churn between Home Assistant
+// releases and are left out on purpose.
 //
 // Exit codes: 0 identical, 1 additive, 2 breaking, 3 error (nothing is written
 // to stdout then; a collision in either catalog is an error, as it is for
@@ -36,6 +42,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -61,6 +68,7 @@ type result struct {
 	Removed     []string `json:"removed"`      // vanished constants: Name = "value"
 	Changed     []string `json:"changed"`      // constants whose value changed
 	RemovedData []string `json:"removed_data"` // vanished data-only facts
+	ChangedData []string `json:"changed_data"` // tightened data-only facts
 	DataChanged bool     `json:"data_changed"` // any table file differs
 }
 
@@ -120,7 +128,7 @@ func compare(oldDir, newDir string) (res result, code int, err error) {
 	if err != nil {
 		return res, exitError, err
 	}
-	removedData, err := removedFacts(oldDir, newDir)
+	removedData, changedData, err := dataFacts(oldDir, newDir)
 	if err != nil {
 		return res, exitError, err
 	}
@@ -130,6 +138,7 @@ func compare(oldDir, newDir string) (res result, code int, err error) {
 		Removed:     []string{},
 		Changed:     []string{},
 		RemovedData: removedData,
+		ChangedData: changedData,
 		DataChanged: dataChanged,
 	}
 	for name, v := range newC {
@@ -151,7 +160,7 @@ func compare(oldDir, newDir string) (res result, code int, err error) {
 	sort.Strings(res.Changed)
 
 	switch {
-	case len(res.Removed) > 0 || len(res.Changed) > 0 || len(res.RemovedData) > 0:
+	case len(res.Removed) > 0 || len(res.Changed) > 0 || len(res.RemovedData) > 0 || len(res.ChangedData) > 0:
 		res.Verdict, res.Bump, code = "breaking", "major", exitBreaking
 	case len(res.Added) > 0 || dataChanged:
 		res.Verdict, res.Bump, code = "additive", "minor", exitAdditive
@@ -176,6 +185,7 @@ func writeText(w io.Writer, res result) {
 	section("removed constants — compile errors for consumers", res.Removed, "-")
 	section("changed constants — same name, other value", res.Changed, "~")
 	section("removed data facts", res.RemovedData, "-")
+	section("tightened data facts — payloads valid before may be refused", res.ChangedData, "~")
 	if res.Verdict == "additive" && len(res.Added) == 0 {
 		_, _ = fmt.Fprintln(w, "\nno constant changed; tables changed (new keys, defaults, relations)")
 	}
@@ -219,84 +229,165 @@ func load(dir string) (constants, error) {
 	return out, nil
 }
 
-// removedFacts lists the data-only facts of oldDir that newDir no longer
-// holds, one line per fact, sorted. A vanished key is reported once, not with
-// everything under it.
-func removedFacts(oldDir, newDir string) ([]string, error) {
+// facts collects the breaking data-only differences of one comparison.
+type facts struct {
+	removed []string // a fact of the old catalog the new one lacks
+	changed []string // a constraint the new catalog tightens
+}
+
+// dataFacts lists the data-only facts of oldDir that newDir no longer holds
+// and the constraints it tightens, one line per fact, each list sorted. A
+// vanished key is reported once, not with everything under it.
+func dataFacts(oldDir, newDir string) (removed, changed []string, err error) {
 	oldNames, err := catalogFiles(oldDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	newNames, err := catalogFiles(newDir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out := []string{}
+	f := &facts{removed: []string{}, changed: []string{}}
 	for _, name := range oldNames {
 		if !slices.Contains(newNames, name) {
-			out = append(out, name+": file removed")
+			f.removed = append(f.removed, name+": file removed")
 			continue
 		}
 		var a, b any
 		if err := readJSON(filepath.Join(oldDir, name), &a); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := readJSON(filepath.Join(newDir, name), &b); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		walkRemoved(name+":", a, b, &out)
+		walk(name+":", a, b, f)
 	}
-	sort.Strings(out)
-	return out, nil
+	sort.Strings(f.removed)
+	sort.Strings(f.changed)
+	return f.removed, f.changed, nil
 }
 
-// walkRemoved appends to out every fact of a that b lacks. Facts are object
-// keys, members of scalar lists, and the value of a `required` flag; other
-// scalar values may change freely.
-func walkRemoved(path string, a, b any, out *[]string) {
+// isGroupList reports whether k names a list of key groups of which a payload
+// must carry at least one ("device_discovery_required_one_of").
+func isGroupList(k string) bool {
+	return k == "required_one_of" || strings.HasSuffix(k, "_required_one_of")
+}
+
+// isSchemaKey reports whether m is a schema key's description: the one object
+// shape carrying a `required` flag.
+func isSchemaKey(m map[string]any) bool {
+	_, ok := m["required"].(bool)
+	return ok
+}
+
+func asJSON(v any) string {
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+// constraint classifies key k of the objects av and bv, both present, when it
+// is a constraint rather than a fact to walk into. It reports whether it
+// handled k.
+func constraint(sub, k string, av, bv map[string]any, f *facts) bool {
+	a, b := av[k], bv[k]
+	switch {
+	case isGroupList(k):
+	case k == "discriminator":
+		if _, isStr := a.(string); !isStr {
+			return false
+		}
+	case k == "type" || k == "exclusive" || k == "inclusive":
+		if _, isStr := a.(string); !isStr || !isSchemaKey(av) {
+			return false
+		}
+	default:
+		return false
+	}
+	if !reflect.DeepEqual(a, b) {
+		f.changed = append(f.changed, fmt.Sprintf("%s changed %s -> %s", sub, asJSON(a), asJSON(b)))
+	}
+	return true
+}
+
+// added classifies key k, present in bv only, of an object that existed
+// before: a new demand on payloads that were valid is breaking, anything else
+// is new data.
+func added(sub, k string, av, bv map[string]any, f *facts) {
+	child := bv[k]
+	switch {
+	case isGroupList(k):
+	case (k == "allowed" || k == "exclusive" || k == "inclusive") && isSchemaKey(av):
+	default:
+		if m, ok := child.(map[string]any); ok && m["required"] == true {
+			f.changed = append(f.changed, sub+" added as required")
+		}
+		return
+	}
+	f.changed = append(f.changed, fmt.Sprintf("%s added %s", sub, asJSON(child)))
+}
+
+// walk records every fact of a that b lacks, and every constraint b tightens.
+// Facts are object keys, members of scalar lists, and the value of a
+// `required` flag; other scalar values may change freely, except the
+// constraints [constraint] names.
+func walk(path string, a, b any, f *facts) {
 	switch av := a.(type) {
 	case map[string]any:
 		bv, ok := b.(map[string]any)
 		if !ok {
-			*out = append(*out, path+" object replaced")
+			f.removed = append(f.removed, path+" object replaced")
 			return
 		}
-		for _, k := range sortedKeys(av) {
-			sub := path + "." + k
+		join := func(k string) string {
 			if strings.HasSuffix(path, ":") {
-				sub = path + " " + k
+				return path + " " + k
 			}
+			return path + "." + k
+		}
+		for _, k := range sortedKeys(av) {
+			sub := join(k)
 			bChild, ok := bv[k]
 			if !ok {
-				*out = append(*out, sub+" removed")
+				// A vanished exclusive or inclusive group loosens the schema.
+				if (k == "exclusive" || k == "inclusive") && isSchemaKey(av) {
+					continue
+				}
+				f.removed = append(f.removed, sub+" removed")
 				continue
 			}
 			if k == "required" {
 				if ab, isBool := av[k].(bool); isBool && av[k] != bChild {
-					*out = append(*out, fmt.Sprintf("%s flipped %t -> %v", sub, ab, bChild))
+					f.removed = append(f.removed, fmt.Sprintf("%s flipped %t -> %v", sub, ab, bChild))
 					continue
 				}
 			}
-			walkRemoved(sub, av[k], bChild, out)
+			if constraint(sub, k, av, bv, f) {
+				continue
+			}
+			walk(sub, av[k], bChild, f)
+		}
+		for _, k := range sortedKeys(bv) {
+			if _, ok := av[k]; !ok {
+				added(join(k), k, av, bv, f)
+			}
 		}
 	case []any:
 		bv, ok := b.([]any)
 		if !ok {
-			*out = append(*out, path+" list replaced")
+			f.removed = append(f.removed, path+" list replaced")
 			return
 		}
 		for i, e := range av {
 			switch e.(type) {
 			case map[string]any, []any:
 				if i >= len(bv) {
-					*out = append(*out, fmt.Sprintf("%s[%d] removed", path, i))
+					f.removed = append(f.removed, fmt.Sprintf("%s[%d] removed", path, i))
 					continue
 				}
-				walkRemoved(fmt.Sprintf("%s[%d]", path, i), e, bv[i], out)
+				walk(fmt.Sprintf("%s[%d]", path, i), e, bv[i], f)
 			default:
 				if !slices.Contains(bv, e) {
-					raw, _ := json.Marshal(e)
-					*out = append(*out, fmt.Sprintf("%s[] %s removed", path, raw))
+					f.removed = append(f.removed, fmt.Sprintf("%s[] %s removed", path, asJSON(e)))
 				}
 			}
 		}
@@ -305,7 +396,7 @@ func walkRemoved(path string, a, b any, out *[]string) {
 		// comment. A scalar replaced by a container is still a scalar gone.
 		switch b.(type) {
 		case map[string]any, []any:
-			*out = append(*out, path+" value replaced")
+			f.removed = append(f.removed, path+" value replaced")
 		default:
 		}
 	}
