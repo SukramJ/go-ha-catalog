@@ -11,8 +11,12 @@ Everything written for this repository is original work under the
 - `hacatalog.go` — the embed, the accessors, the table types
 - `script/extract.py` — the two-stage extractor
 - `script/gen/` — the Go vocabulary generator
-- `script/regenerate.sh`, `script/stamp.sh`, `script/next-version.sh`
-- `hacatalog_test.go`
+- `script/hadiff/` — the release classifier
+- `script/internal/vocab/` — the vocabulary naming shared by both
+- `script/regenerate.sh`, `script/regenerate-container.sh`,
+  `script/Containerfile.regen`, `script/take-data.sh`, `script/stamp.sh`,
+  `script/next-version.sh`, `script/tables.txt`
+- every `*_test.go` file and the fuzz corpora under `testdata/`
 - the Makefile, workflows and repository configuration
 
 ## 2. Extracted vocabulary (Apache License 2.0)

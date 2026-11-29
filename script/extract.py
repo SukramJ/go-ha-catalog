@@ -458,10 +458,11 @@ def extract_relations() -> dict[str, Any]:
     out["sensor_default_precision_limit"] = _require(sensor_const, "DEFAULT_PRECISION_LIMIT")
 
     # AMBIGUOUS_UNITS is how Home Assistant reconciles the two Unicode spellings
-    # of a micro prefix. sensor/__init__.py's
-    # _native_unit_of_measurement_compat looks the unit up with
-    # `AMBIGUOUS_UNITS.get(unit, unit)`, so the legacy U+00B5 spelling is
-    # accepted and rewritten to U+03BC rather than rejected. A bridge should
+    # of a micro prefix. MQTT's sensor config validation rewrites the unit with
+    # `AMBIGUOUS_UNITS.get(unit, unit)` before it checks it against the device
+    # class (2026.10.4:components/mqtt/sensor.py:141-143, :148-155), so the
+    # legacy U+00B5 spelling is accepted and rewritten to U+03BC rather than
+    # rejected. A bridge should
     # publish the canonical spelling — it is what Home Assistant stores — but
     # the old one works, so a consumer reading this table must report a
     # mismatch as an advisory, not as a reason to withhold the entity.
