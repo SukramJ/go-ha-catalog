@@ -8,7 +8,7 @@
 // tables as decoded Go values and the vocabularies as typed constants; it does
 // not decide which device class suits a parameter, does not validate a payload
 // and does not build a topic. That semantics belongs in the consumer — see
-// go-hamqtt. Resist adding resolution logic here: six consumers pin this module
+// go-hamqtt. Resist adding resolution logic here: ten consumers pin this module
 // and each needs a different policy on top of the same facts.
 //
 // The catalog tracks Home Assistant's monthly CalVer through [SnapshotVersion],

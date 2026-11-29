@@ -11,7 +11,7 @@ Everything written for this repository is original work under the
 - `hacatalog.go` — the embed, the accessors, the table types
 - `script/extract.py` — the two-stage extractor
 - `script/gen/` — the Go vocabulary generator
-- `script/regenerate.sh`
+- `script/regenerate.sh`, `script/stamp.sh`, `script/next-version.sh`
 - `hacatalog_test.go`
 - the Makefile, workflows and repository configuration
 

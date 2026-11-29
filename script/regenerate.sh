@@ -4,8 +4,14 @@
 # Usage: script/regenerate.sh <path-to-core-checkout>
 #
 # Builds (or reuses) a venv holding Home Assistant's own runtime
-# requirements, runs the two extraction stages, regenerates the typed Go
-# vocabularies, and stamps SnapshotVersion / SnapshotRef in hacatalog.go.
+# requirements and runs the two extraction stages; script/stamp.sh then
+# regenerates the typed Go vocabularies and stamps SnapshotVersion /
+# SnapshotRef in hacatalog.go (skipped with EXTRACT_ONLY=1).
+#
+# This runs Home Assistant's code and every package its requirements.txt
+# pulls from PyPI, with the rights of the calling user. CI runs it in a job
+# that holds no secret; run it locally only in a throwaway environment (a
+# container or VM without your credentials).
 #
 # Home Assistant is imported from the checkout rather than installed from PyPI:
 # the checkout is what `git describe` can identify, and SnapshotRef exists
@@ -25,10 +31,14 @@ VENV="${HA_CATALOG_VENV:-$ROOT/.venv}"
 PYTHON="${PYTHON:-python3}"
 
 # paho-mqtt is not in core's requirements.txt — it is the mqtt integration's own
-# manifest dependency, and importing the platform modules needs it.
+# manifest dependency, and importing the platform modules needs it. No fallback
+# version: a manifest the pattern no longer matches is a change to look at.
 PAHO_VERSION="$(sed -n 's/.*"paho-mqtt==\([0-9.]*\)".*/\1/p' \
 	"$CORE/homeassistant/components/mqtt/manifest.json" | head -1)"
-PAHO_VERSION="${PAHO_VERSION:-2.1.0}"
+[ -n "$PAHO_VERSION" ] || {
+	echo "no paho-mqtt pin in core's mqtt manifest" >&2
+	exit 1
+}
 
 if [ ! -x "$VENV/bin/python" ]; then
 	echo "creating venv at $VENV"
@@ -44,23 +54,8 @@ echo "extracting"
 PYTHONPATH="$CORE" "$VENV/bin/python" "$ROOT/script/extract.py" \
 	--core "$CORE" --out "$ROOT/data"
 
-echo "generating typed vocabularies"
-(cd "$ROOT" && go run ./script/gen -data data -out gen_vocab.go)
+# A caller that only wants data/ (the unprivileged extract job) stops here.
+[ "${EXTRACT_ONLY:-}" = 1 ] && exit 0
 
-# Stamp the two constants from what the extractor recorded, so hacatalog.go can
-# never disagree with data/snapshot.json.
-VERSION="$(sed -n 's/.*"version": "\(.*\)".*/\1/p' "$ROOT/data/snapshot.json")"
-REF="$(sed -n 's/.*"ref": "\(.*\)".*/\1/p' "$ROOT/data/snapshot.json")"
-[ -n "$VERSION" ] || {
-	echo "could not read version from data/snapshot.json" >&2
-	exit 1
-}
-[ -n "$REF" ] || REF="$VERSION"
-
-sed -i.bak "s/^const SnapshotVersion = \".*\"$/const SnapshotVersion = \"$VERSION\"/" "$ROOT/hacatalog.go"
-sed -i.bak "s/^const SnapshotRef = \".*\"$/const SnapshotRef = \"$REF\"/" "$ROOT/hacatalog.go"
-rm -f "$ROOT/hacatalog.go.bak"
-
-(cd "$ROOT" && gofmt -w hacatalog.go gen_vocab.go)
-
-echo "catalog regenerated from Home Assistant $VERSION ($REF)"
+"$ROOT/script/stamp.sh"
+echo "catalog regenerated from $CORE"

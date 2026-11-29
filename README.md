@@ -62,8 +62,12 @@ hard-codes a unit spelling is exactly the bug `AmbiguousUnits` exists to catch.
 Two decoupled schemes, as in
 [go-openccu-data](https://github.com/SukramJ/go-openccu-data):
 
-- Module tags are **SemVer**. Additive catalog changes bump the minor; a
-  removed constant is a compile error for consumers, so it bumps the major.
+- Module tags are **SemVer**, held in v0. A breaking catalog change — a
+  removed or re-valued constant (a compile error or a silent meaning change
+  for consumers), or a removed data fact such as a schema key, a unit or a
+  `required` flip — bumps the minor (`v0.4.0` → `v0.5.0`); an additive change
+  bumps the patch. Consumers therefore exclude go-ha-catalog from Dependabot
+  auto-merge rather than rely on a major bump.
 - `SnapshotVersion` is Home Assistant's **CalVer** (`2026.9.1`) — an upstream
   CalVer can never be a Go major version. `SnapshotRef` records the exact
   checkout, so a catalog cut from a beta is distinguishable from one cut from
@@ -72,9 +76,14 @@ Two decoupled schemes, as in
 ## Regeneration
 
 Automatic: a scheduled workflow polls the `home-assistant/core` releases API
-daily, regenerates on a new stable tag, and **tags and releases only when the
-catalog actually changed** — Home Assistant ships many patch releases that
-never touch the vocabulary.
+daily and regenerates on a new stable tag, pinned to its commit. Home
+Assistant's code runs in a job without any secret; a separate job turns the
+extracted tables into the Go side and opens a pull request that may touch
+only the generated files. A release follows **only when the catalog actually
+changed** — Home Assistant ships many patch releases that never touch the
+vocabulary — and only after the owner approves it. A failing regeneration
+opens an issue. A weekly job checks that the committed tables reproduce from
+the release they name.
 
 Manually, against a local checkout:
 
@@ -84,8 +93,22 @@ make generate                     # only re-run the Go codegen, no venv needed
 make snapshot-version
 ```
 
-`make regenerate` builds a venv from Home Assistant's own `requirements.txt`;
-the first run is slow.
+`make regenerate` builds a venv from Home Assistant's own `requirements.txt`
+and runs Home Assistant's code with your rights: run it only in a throwaway
+environment (a container or VM without your credentials). The first run is
+slow.
+
+## Development
+
+```sh
+make setup        # the pinned gofumpt and golangci-lint, as CI uses them
+make check        # vet + gofumpt + golangci-lint + race tests
+make fuzz-smoke   # every Fuzz target for 10 s
+```
+
+`make setup` installs into `$(go env GOPATH)/bin` (`~/go/bin` by default);
+put that directory on `PATH`, or `make check` fails with
+`gofumpt: command not found`.
 
 ## Licensing
 

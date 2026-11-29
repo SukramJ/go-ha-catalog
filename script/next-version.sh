@@ -22,7 +22,10 @@ set -euo pipefail
 
 BUMP="${1:?usage: script/next-version.sh <major|minor|none>}"
 
-LATEST="$(git tag --list 'v0.*' --sort=-v:refname | head -1)"
+# Only plain release tags count: a pre-release or stray tag (v0.5.0-rc1,
+# v0.9.0-test) would otherwise sort first and either break the arithmetic or
+# make the next release skip versions.
+LATEST="$(git tag --list 'v0.*' --sort=-v:refname | grep -E '^v0\.[0-9]+\.[0-9]+$' | head -1 || true)"
 if [ -z "$LATEST" ]; then
 	# First release of a brand-new catalog.
 	echo "v0.1.0"
@@ -31,18 +34,6 @@ fi
 
 VERSION="${LATEST#v}"
 IFS='.' read -r MAJOR MINOR PATCH <<<"$VERSION"
-
-case "$MAJOR" in
-'' | *[!0-9]*)
-	echo "cannot parse latest tag: $LATEST" >&2
-	exit 1
-	;;
-esac
-
-if [ "$MAJOR" != "0" ]; then
-	echo "latest tag $LATEST is past v0.x — this script's v0 mapping no longer applies" >&2
-	exit 1
-fi
 
 case "$BUMP" in
 major) echo "v0.$((MINOR + 1)).0" ;;

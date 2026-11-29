@@ -14,6 +14,12 @@ name: "Release: tag a merged regeneration"
 #   hadiff "minor" (additive)                  -> patch bump
 #   hadiff "none"                              -> no tag, the stamp merges alone
 #
+# The job runs in the `release` environment: it waits for the owner's approval
+# before it reads the App key, so nothing Home Assistant's source produced is
+# tagged without a human look. It also refuses a PR that was not opened by the
+# regeneration App from this repository, or whose merge touched anything but
+# the generated paths.
+#
 # To cut a release the diff does not justify — re-releasing an unchanged
 # catalog, say — push the tag by hand: release-on-tag.yml treats a hand-pushed
 # tag and an automatic one identically.
@@ -25,7 +31,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: tag-regen
@@ -37,16 +43,36 @@ jobs:
       github.repository_owner == 'SukramJ'
       && github.event.pull_request.merged == true
       && startsWith(github.event.pull_request.head.ref, 'regen/')
+      && github.event.pull_request.head.repo.full_name == github.repository
     name: Tag ${{ github.event.pull_request.head.ref }}
     runs-on: ubuntu-latest
+    environment: release
     steps:
-      # The PAT for the same reason release automation always needs one here: a
-      # tag pushed with GITHUB_TOKEN does not trigger release-on-tag.yml, so the
-      # GitHub Release would never be created.
+      # The App token for the same reason release automation always needs one
+      # here: a tag pushed with GITHUB_TOKEN does not trigger release-on-tag.yml,
+      # so the GitHub Release would never be created.
+      - name: App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.REGEN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.REGEN_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Check the PR came from the regeneration App
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          [ "$AUTHOR" = "${APP_SLUG}[bot]" ] || {
+            echo "::error::$AUTHOR is not ${APP_SLUG}[bot] — refusing to tag" >&2
+            exit 1
+          }
+
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.RELEASE_PAT }}
+          token: ${{ steps.app.outputs.token }}
           ref: main
           # next-version.sh reads the tag list, and hadiff needs the commit the
           # merge landed on top of.
@@ -56,7 +82,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Locate the merged commit
         id: merged
@@ -73,6 +99,10 @@ jobs:
             echo "$MERGE_SHA is not on main — refusing to tag" >&2
             exit 1
           }
+          # The merge may carry the generated paths only.
+          OTHER="$(git diff --name-only "${MERGE_SHA}^" "$MERGE_SHA" |
+            grep -vE '^(data/[a-z0-9_]+\.json|gen_vocab\.go|hacatalog\.go)$' || true)"
+          [ -z "$OTHER" ] || { echo "::error::the merge touched other paths:"; echo "$OTHER"; exit 1; }
           echo "sha=$MERGE_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Classify what landed
@@ -95,7 +125,7 @@ jobs:
           /tmp/hadiff -old /tmp/before/data -new /tmp/after/data -format json > /tmp/hadiff.json
           set -e
           cat /tmp/hadiff.json
-          echo "bump=$(jq -r .bump /tmp/hadiff.json)" >> "$GITHUB_OUTPUT"
+          echo "bump=$(jq -er .bump /tmp/hadiff.json)" >> "$GITHUB_OUTPUT"
           /tmp/hadiff -old /tmp/before/data -new /tmp/after/data > /tmp/hadiff.txt || true
 
       - name: Tag and release
@@ -103,6 +133,7 @@ jobs:
         env:
           SHA: ${{ steps.merged.outputs.sha }}
           BUMP: ${{ steps.diff.outputs.bump }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
           VERSION="$(script/next-version.sh "$BUMP")"
@@ -118,8 +149,8 @@ jobs:
             SUBJECT="feat(catalog): Home Assistant ${UPSTREAM}"
           fi
 
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
 
           # The hadiff report rides in the tag annotation rather than in a
           # committed file: release-on-tag.yml reads it back from there, so

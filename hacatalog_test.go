@@ -4,7 +4,10 @@
 package hacatalog
 
 import (
+	"bytes"
 	"encoding/json"
+	"io/fs"
+	"regexp"
 	"slices"
 	"testing"
 )
@@ -32,6 +35,30 @@ func TestSnapshotCarriesEveryTable(t *testing.T) {
 		}
 		if len(raw) == 0 {
 			t.Errorf("ReadFile(%q): empty", name)
+		}
+	}
+}
+
+// TestReadDirAndFSShowTheSameFiles pins the two listing accessors against
+// ReadFile: ReadDir names exactly the files of data/, and FS serves them under
+// "data/" with the same bytes.
+func TestReadDirAndFSShowTheSameFiles(t *testing.T) {
+	entries, err := ReadDir()
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	if len(entries) != 9 {
+		t.Errorf("ReadDir lists %d entries, want the 9 catalog files", len(entries))
+	}
+	for _, e := range entries {
+		want, err := ReadFile(e.Name())
+		if err != nil {
+			t.Errorf("ReadFile(%q) of a listed file: %v", e.Name(), err)
+			continue
+		}
+		got, err := fs.ReadFile(FS(), "data/"+e.Name())
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("FS serves data/%s as %d bytes (%v), ReadFile as %d", e.Name(), len(got), err, len(want))
 		}
 	}
 }
@@ -330,6 +357,20 @@ func TestSnapshotConstantsMatchTheData(t *testing.T) {
 	if snap.Ref != SnapshotRef {
 		t.Errorf("SnapshotRef = %q, snapshot.json says %q — stamping was skipped",
 			SnapshotRef, snap.Ref)
+	}
+}
+
+// TestSnapshotStampsAreWellFormed pins the shape of the two stamped constants:
+// Home Assistant's CalVer and a `git describe --tags` of it. The patterns are
+// script/gen's (snapshot.check), which refuses any other stamp.
+func TestSnapshotStampsAreWellFormed(t *testing.T) {
+	version := regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+((b|rc)\d+|\.dev\d+)?$`)
+	ref := regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$`)
+	if !version.MatchString(SnapshotVersion) {
+		t.Errorf("SnapshotVersion = %q, not a Home Assistant CalVer", SnapshotVersion)
+	}
+	if !ref.MatchString(SnapshotRef) {
+		t.Errorf("SnapshotRef = %q, not a git describe of a release", SnapshotRef)
 	}
 }
 
