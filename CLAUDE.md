@@ -113,17 +113,30 @@ Module tags are SemVer, held in v0 (`script/next-version.sh`);
 `SnapshotVersion` is HA's CalVer. hadiff's verdict sets the bump: **breaking**
 — a generated constant removed or changed in value, a data-only fact
 removed (a table key, a list member such as a unit, a whole table, a
-`required` flip), or a constraint tightened (a key added as required, an
-`allowed` list appearing, a changed `type` or `discriminator`, an
-`exclusive`/`inclusive` group appearing or changing, any change to a
-`*required_one_of` list) — bumps the **minor** (`v0.4.0` → `v0.5.0`);
-**additive** — new constants, new keys, changed defaults — bumps the patch. In v0 a breaking
-change is therefore not a major bump, and consumers' `dependabot-auto-merge`
-does not hold it back by itself: the gate is each consumer's explicit
-exclusion of go-ha-catalog from auto-merge, and the owner's approval of the
-tag job in the `release` environment (decision 11 of the 2026-11 review).
+`required` flip), or a constraint tightened (a key added as required to an
+object that had keys, an `allowed` list appearing, a changed `type` or
+`discriminator`, an `exclusive`/`inclusive` group appearing or changing, a
+`*required_one_of` list appearing or changing unless it is or becomes empty)
+— bumps the **minor** (`v0.4.0` → `v0.5.0`); **additive** — new constants,
+new keys, changed defaults, a constraint that vanished — bumps the patch.
+In v0 a breaking change is therefore not a major bump, and consumers'
+`dependabot-auto-merge` does not hold it back by itself: the gate is each
+consumer's explicit exclusion of go-ha-catalog from auto-merge, and the
+owner's approval of the tag job in the `release` environment (decision 11
+of the 2026-11 review).
 Every API break gets a line and a migration note under "Unreleased" in
 `CHANGELOG.md` in the pull request that makes it (decision 4).
+
+The automatic tag judges a release with the tools of the **last release
+tag** (hadiff, `next-version.sh`), never with those of the tree it releases.
+So when `script/hadiff`, `script/internal` or `script/next-version.sh`
+changed since the last release, the tag job's `classify` fails on purpose
+and the release is **cut by hand**: run the current hadiff over the last
+release's `data/` and main's, pick the bump with `next-version.sh`, and push
+an annotated tag whose message carries the report. Before approving an
+automatic tag, read the whole report on the run page (the classify job's
+summary): the data diff, every commit and every non-table file since the
+last release.
 
 `.github/workflows/regenerate-on-ha-release.yml` polls the
 `home-assistant/core` releases API daily and regenerates on a new stable tag
@@ -168,6 +181,12 @@ job start, in the `release` environment, and wait for the owner's approval
 happens **only when the catalog actually changed**, the owner is asked only
 then, and the stamp merges either way. `release-on-tag.yml` runs the tagged
 tree's tests with a read-only token and creates the GitHub release with `gh`.
+The newest waiting run covers every older merge (its diff runs from the last
+release): reject the older runs first. Approving an older run while a newer
+one waits makes the newer fail, its base moved; then re-run **all** its jobs,
+so `classify` recomputes the base — re-running the failed job alone fails
+again. A rejected or expired approval opens the "Release
+tagging failing" issue; that is expected, and the issue can be closed.
 
 Two GitHub Apps, installed on this repository only (decisions 12, 17):
 

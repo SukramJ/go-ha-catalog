@@ -21,13 +21,18 @@
 //     a key added to an existing schema with `required: true`, an `allowed`
 //     whitelist appearing on a key, a changed `type` or `discriminator`, an
 //     `exclusive` or `inclusive` group appearing on or changing for a key,
-//     and any change to a `*required_one_of` list of key groups.
+//     and a `*required_one_of` list of key groups appearing or changing,
+//     unless it is or becomes empty.
 //
-// Everything else — a new key, a changed default, a changed icon, a wider
-// whitelist, a `type` where none was recorded, an exclusive or inclusive group
-// that vanished — is additive: data a consumer looks up at runtime that no
-// longer-standing fact contradicts. Defaults churn between Home Assistant
-// releases and are left out on purpose.
+// Everything else is additive: a new key, a changed default, a changed icon,
+// a wider whitelist, a `type` where none was recorded, the first keys of an
+// object that recorded none, an empty `*required_one_of` list, and every
+// constraint that vanished — an `allowed` whitelist, a `type`, an exclusive or
+// inclusive group, a `*required_one_of` list gone or emptied. Removing a
+// constraint only loosens what Home Assistant accepts; the key it sat on is
+// the fact, and its removal stays breaking. Additive is data a consumer looks
+// up at runtime that no longer-standing fact contradicts. Defaults churn
+// between Home Assistant releases and are left out on purpose.
 //
 // Exit codes: 0 identical, 1 additive, 2 breaking, 3 error (nothing is written
 // to stdout then; a collision in either catalog is an error, as it is for
@@ -45,7 +50,9 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"sukramj.dev/go-ha-catalog/script/internal/vocab"
 )
@@ -273,6 +280,19 @@ func isGroupList(k string) bool {
 	return k == "required_one_of" || strings.HasSuffix(k, "_required_one_of")
 }
 
+// isKeyConstraint reports whether k names a constraint a schema key may
+// carry: a value whitelist, a type, an exclusive or inclusive group.
+func isKeyConstraint(k string) bool {
+	return k == "allowed" || k == "type" || k == "exclusive" || k == "inclusive"
+}
+
+// isEmptyList reports whether v is a list without members: a group list that
+// demands nothing, the same as no list at all.
+func isEmptyList(v any) bool {
+	l, ok := v.([]any)
+	return ok && len(l) == 0
+}
+
 // isSchemaKey reports whether m is a schema key's description: the one object
 // shape carrying a `required` flag.
 func isSchemaKey(m map[string]any) bool {
@@ -303,7 +323,8 @@ func constraint(sub, k string, av, bv map[string]any, f *facts) bool {
 	default:
 		return false
 	}
-	if !reflect.DeepEqual(a, b) {
+	// A group list emptied demands nothing any more: a loosening.
+	if !reflect.DeepEqual(a, b) && (!isGroupList(k) || !isEmptyList(b)) {
 		f.changed = append(f.changed, fmt.Sprintf("%s changed %s -> %s", sub, asJSON(a), asJSON(b)))
 	}
 	return true
@@ -311,12 +332,20 @@ func constraint(sub, k string, av, bv map[string]any, f *facts) bool {
 
 // added classifies key k, present in bv only, of an object that existed
 // before: a new demand on payloads that were valid is breaking, anything else
-// is new data.
+// is new data. An object that recorded no key before constrained nothing, so
+// its first keys are new data even when required; an empty group list
+// demands nothing.
 func added(sub, k string, av, bv map[string]any, f *facts) {
 	child := bv[k]
+	if len(av) == 0 {
+		return
+	}
 	switch {
 	case isGroupList(k):
-	case (k == "allowed" || k == "exclusive" || k == "inclusive") && isSchemaKey(av):
+		if isEmptyList(child) {
+			return
+		}
+	case k != "type" && isKeyConstraint(k) && isSchemaKey(av):
 	default:
 		if m, ok := child.(map[string]any); ok && m["required"] == true {
 			f.changed = append(f.changed, sub+" added as required")
@@ -339,6 +368,11 @@ func walk(path string, a, b any, f *facts) {
 			return
 		}
 		join := func(k string) string {
+			// A key is data from the extraction: one carrying a control
+			// character is quoted, so it cannot add lines to the report.
+			if strings.ContainsFunc(k, unicode.IsControl) {
+				k = strconv.Quote(k)
+			}
 			if strings.HasSuffix(path, ":") {
 				return path + " " + k
 			}
@@ -348,8 +382,8 @@ func walk(path string, a, b any, f *facts) {
 			sub := join(k)
 			bChild, ok := bv[k]
 			if !ok {
-				// A vanished exclusive or inclusive group loosens the schema.
-				if (k == "exclusive" || k == "inclusive") && isSchemaKey(av) {
+				// A vanished constraint only loosens the schema.
+				if isGroupList(k) || (isKeyConstraint(k) && isSchemaKey(av)) {
 					continue
 				}
 				f.removed = append(f.removed, sub+" removed")

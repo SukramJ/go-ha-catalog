@@ -51,7 +51,23 @@ esac
 IMAGE="go-ha-catalog-regen:local"
 "$ENGINE" build -q -t "$IMAGE" -f "$ROOT/script/Dockerfile.regen" "$ROOT/script" >/dev/null
 VOLUME="ha-catalog-venv-${SHA:0:12}"
-HARDEN=(--rm --user "$(id -u):$(id -g)" --read-only --tmpfs /tmp -e HOME=/tmp --cap-drop=ALL)
+# Who owns the bind mounts inside the container depends on the engine:
+# rootless podman maps the caller to root, keep-id maps them to their own
+# uid; rootless docker maps container root to the caller, so root inside is
+# the caller outside (and still unprivileged on the host); rootful docker
+# takes the caller's uid directly.
+case "$(basename "$ENGINE")" in
+podman) USERFLAGS=(--userns=keep-id) ;;
+*)
+	if "$ENGINE" info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then
+		USERFLAGS=(--user 0:0)
+		ROOTLESS_DOCKER=1
+	else
+		USERFLAGS=(--user "$(id -u):$(id -g)")
+	fi
+	;;
+esac
+HARDEN=(--rm "${USERFLAGS[@]}" --read-only --tmpfs /tmp -e HOME=/tmp --cap-drop=ALL)
 # no-new-privileges breaks every exec under some engines (the snap-packaged
 # docker's AppArmor profile); keep it wherever it works and say so where not.
 if "$ENGINE" run --rm --security-opt no-new-privileges "$IMAGE" true 2>/dev/null; then
@@ -62,7 +78,13 @@ fi
 # A fresh volume is root-owned; hand it to the calling user once.
 "$ENGINE" volume inspect "$VOLUME" >/dev/null 2>&1 || {
 	"$ENGINE" volume create "$VOLUME" >/dev/null
-	"$ENGINE" run --rm -v "$VOLUME:/venv" "$IMAGE" chown "$(id -u):$(id -g)" /venv
+	# Under rootless docker container root already is the caller, who owns
+	# the fresh volume; a chown to the caller's uid would hand it to a sub-UID.
+	if [ -z "${ROOTLESS_DOCKER:-}" ]; then
+		ROOTFLAGS=()
+		[ "$(basename "$ENGINE")" = podman ] && ROOTFLAGS=(--userns=keep-id --user 0)
+		"$ENGINE" run --rm "${ROOTFLAGS[@]}" -v "$VOLUME:/venv" "$IMAGE" chown "$(id -u):$(id -g)" /venv
+	fi
 }
 
 echo "installing Home Assistant $TAG's requirements into volume $VOLUME (slow the first time)"

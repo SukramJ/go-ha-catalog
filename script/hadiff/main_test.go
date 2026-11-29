@@ -249,6 +249,45 @@ func TestConstraintGroupsAreBreaking(t *testing.T) {
 	wantVerdict(t, classify(t, c, d), "additive", "minor")
 }
 
+// TestEmptyGroupListIsNoConstraint: an empty `*required_one_of` list demands
+// nothing, so it appearing or vanishing is no tightening. Filling one is.
+func TestEmptyGroupListIsNoConstraint(t *testing.T) {
+	enums := map[string][]string{}
+	a := write(t, nil, enums, `{"keys":{"name":{"required":false}}}`)
+	b := write(t, nil, enums, `{"device_discovery_required_one_of":[],"keys":{"name":{"required":false}}}`)
+	c := write(t, nil, enums, `{"device_discovery_required_one_of":[["components"]],"keys":{"name":{"required":false}}}`)
+
+	wantVerdict(t, classify(t, a, b), "additive", "minor")
+	wantVerdict(t, classify(t, b, a), "additive", "minor")
+	wantChanged(t, classify(t, b, c), `relations.json: device_discovery_required_one_of changed [] -> [["components"]]`)
+}
+
+// TestRequiredKeyInAFormerlyEmptyObjectIsAdditive: an object that recorded no
+// key before (the 2026.11 `child_device_discovery_schema`, filled once
+// `child_devices` exists) constrained no payload, so its first keys are new
+// data even when they are required. A required key added beside existing
+// ones stays breaking (TestKeyAddedAsRequiredIsBreaking).
+func TestRequiredKeyInAFormerlyEmptyObjectIsAdditive(t *testing.T) {
+	enums := map[string][]string{}
+	a := write(t, nil, enums, `{"child_device_discovery_schema":{}}`)
+	b := write(t, nil, enums, `{"child_device_discovery_schema":{"components":{"required":true},"identifiers":{"required":true}}}`)
+
+	wantVerdict(t, classify(t, a, b), "additive", "minor")
+}
+
+// TestVanishedConstraintIsAdditive: a constraint that disappears only
+// loosens what Home Assistant accepts — an `allowed` whitelist, a `type`, an
+// exclusive or inclusive group on a schema key, a `*required_one_of` list
+// gone or emptied. The key itself stays, so no fact a consumer relies on is
+// gone.
+func TestVanishedConstraintIsAdditive(t *testing.T) {
+	enums := map[string][]string{}
+	a := write(t, nil, enums, `{"device_discovery_required_one_of":[["components"]],"bundle_required_one_of":[["a","b"]],"keys":{"mode":{"required":false,"allowed":["auto","box"]},"step":{"required":false,"type":"int"},"x":{"required":false,"exclusive":"g"}}}`)
+	b := write(t, nil, enums, `{"bundle_required_one_of":[],"keys":{"mode":{"required":false},"step":{"required":false},"x":{"required":false}}}`)
+
+	wantVerdict(t, classify(t, a, b), "additive", "minor")
+}
+
 // TestRemovedUnitIsBreaking: a unit gone from a device class's list, or an
 // ambiguous-unit rewrite gone, is a fact consumers validate against.
 func TestRemovedUnitIsBreaking(t *testing.T) {
@@ -392,5 +431,20 @@ func TestRunTextNamesTheChange(t *testing.T) {
 	if code != exitBreaking || !strings.Contains(stdout.String(), "verdict: breaking (bump: major)") ||
 		!strings.Contains(stdout.String(), `~ HVACModeHeatCool: "heat_cool" -> "heat-cool"`) {
 		t.Errorf("exit %d, text:\n%s", code, stdout.String())
+	}
+}
+
+// TestKeyNamesCannotForgeReportLines guards CR-P2-sup-52: a key name from the
+// extraction is data, so a newline in it must not start a new report line.
+func TestKeyNamesCannotForgeReportLines(t *testing.T) {
+	var f facts
+	walk("mqtt.json:", map[string]any{"a": map[string]any{"x\n\nFiles changed": "v"}}, map[string]any{"a": map[string]any{}}, &f)
+	for _, line := range append(f.removed, f.changed...) {
+		if strings.Contains(line, "\n") {
+			t.Errorf("report line carries a raw newline: %q", line)
+		}
+	}
+	if len(f.removed)+len(f.changed) == 0 {
+		t.Fatal("the vanished key was not reported")
 	}
 }

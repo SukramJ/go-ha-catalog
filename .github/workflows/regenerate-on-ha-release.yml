@@ -52,7 +52,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  extract:
+  # Decides what to extract, before any untrusted code runs: its outputs are
+  # the release identity every later job checks against.
+  resolve:
     if: github.repository_owner == 'SukramJ'
     runs-on: ubuntu-latest
     permissions:
@@ -111,35 +113,43 @@ jobs:
           if [ "$TAG" = "$CURRENT" ] && [ "$FORCE" != "true" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "catalog is already at $TAG — nothing to do"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          # Never backwards without asking: an older release would regenerate
+          # a downgrade that auto-merges like any other regeneration.
+          if [ "$(printf '%s\n%s\n' "$CURRENT" "$TAG" | sort -V | tail -1)" != "$TAG" ] && [ "$FORCE" != "true" ]; then
+            echo "::error::$TAG is older than the catalog's $CURRENT — dispatch with force to regenerate it anyway"
+            exit 1
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+  extract:
+    needs: resolve
+    if: needs.resolve.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout go-ha-catalog
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Checkout home-assistant/core at that commit
-        if: steps.resolve.outputs.skip != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: home-assistant/core
-          ref: ${{ steps.resolve.outputs.commit }}
+          ref: ${{ needs.resolve.outputs.commit }}
           path: ha-core
           persist-credentials: false
           fetch-depth: 0 # the extractor stamps `git describe --tags`
 
       - name: Check the checkout is the pinned commit
-        if: steps.resolve.outputs.skip != 'true'
         env:
-          SHA: ${{ steps.resolve.outputs.commit }}
+          SHA: ${{ needs.resolve.outputs.commit }}
         run: test "$(git -C ha-core rev-parse HEAD)" = "$SHA"
 
-      - name: Set up Go
-        if: steps.resolve.outputs.skip != 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
       - name: Set up Python
-        if: steps.resolve.outputs.skip != 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           # Home Assistant pins a minimum in its pyproject; read it rather than
@@ -147,13 +157,11 @@ jobs:
           python-version-file: ha-core/.python-version
 
       - name: Extract
-        if: steps.resolve.outputs.skip != 'true'
         env:
           EXTRACT_ONLY: "1"
         run: script/regenerate.sh ha-core
 
       - name: Upload the extracted tables
-        if: steps.resolve.outputs.skip != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: catalog-data
@@ -165,14 +173,15 @@ jobs:
   # environment, no secret, a read-only token — the Go toolchain download and
   # the gofumpt module fetch of stamp.sh run here, not next to the App key.
   build:
-    needs: extract
-    if: needs.extract.outputs.skip == 'false'
+    needs: [resolve, extract]
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
       bump: ${{ steps.diff.outputs.bump }}
       base: ${{ steps.base.outputs.sha }}
+      tree: ${{ steps.tree.outputs.sha256 }}
+      report: ${{ steps.tree.outputs.report }}
     steps:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -206,8 +215,8 @@ jobs:
       - name: Take the tables into data/
         env:
           IN: ${{ runner.temp }}/catalog-data
-          UPSTREAM: ${{ needs.extract.outputs.upstream }}
-          COMMIT: ${{ needs.extract.outputs.commit }}
+          UPSTREAM: ${{ needs.resolve.outputs.upstream }}
+          COMMIT: ${{ needs.resolve.outputs.commit }}
         run: |
           set -euo pipefail
           cp -r data "$RUNNER_TEMP/old-data"
@@ -238,6 +247,19 @@ jobs:
           CGO_ENABLED: "1"
         run: go test -race -count=1 -timeout=120s ./...
 
+      # A digest of exactly what is uploaded, carried as a job output (which
+      # no other job can change) so push can tell the artifact it downloads
+      # is the one built here.
+      - name: Digest the regenerated tree
+        id: tree
+        run: |
+          set -euo pipefail
+          TREE="$( { sed 's|^|data/|' script/tables.txt; echo gen_vocab.go; echo hacatalog.go; } |
+            xargs sha256sum | sha256sum | cut -d' ' -f1)"
+          REPORT="$(sha256sum "$RUNNER_TEMP/report/hadiff.txt" | cut -d' ' -f1)"
+          [[ "$TREE" =~ ^[0-9a-f]{64}$ && "$REPORT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::digest failed"; exit 1; }
+          { echo "sha256=$TREE"; echo "report=$REPORT"; } >> "$GITHUB_OUTPUT"
+
       - name: Upload the regenerated tree
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -261,7 +283,7 @@ jobs:
   # Python and no action besides the token, checkout and download ones: it
   # takes the built files by name, commits them and opens the pull request.
   push:
-    needs: [extract, build]
+    needs: [resolve, build]
     runs-on: ubuntu-latest
     environment: regen
     permissions:
@@ -303,6 +325,7 @@ jobs:
       - name: Take exactly the generated paths
         env:
           IN: ${{ runner.temp }}/tree
+          TREE: ${{ needs.build.outputs.tree }}
         run: |
           set -euo pipefail
           BAD="$(find "$IN" -mindepth 1 ! -type f ! -type d -print)"
@@ -310,9 +333,25 @@ jobs:
           diff <(cd "$IN" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) \
             <({ sed 's|^|data/|' script/tables.txt; echo gen_vocab.go; echo hacatalog.go; } | LC_ALL=C sort) || {
             echo "::error::the artifact does not hold exactly the generated paths"; exit 1; }
+          GOT="$(cd "$IN" && { sed 's|^|data/|' "$GITHUB_WORKSPACE/script/tables.txt"; echo gen_vocab.go; echo hacatalog.go; } |
+            xargs sha256sum | sha256sum | cut -d' ' -f1)"
+          [ "$GOT" = "$TREE" ] || { echo "::error::the artifact is not the tree build produced"; exit 1; }
+          # hacatalog.go is hand-written API: a regeneration may change only
+          # its two stamp lines.
+          STAMP='^const Snapshot(Version|Ref) = "[0-9A-Za-z._-]*"$'
+          diff <(grep -vE "$STAMP" hacatalog.go) <(grep -vE "$STAMP" "$IN/hacatalog.go") || {
+            echo "::error::the regeneration changed hacatalog.go beyond the snapshot stamp"; exit 1; }
           rm -f data/*.json
           while read -r f; do cp "$IN/data/$f" "data/$f"; done < script/tables.txt
           cp "$IN/gen_vocab.go" "$IN/hacatalog.go" .
+
+      - name: Check the report is build's
+        env:
+          REPORT: ${{ needs.build.outputs.report }}
+        run: |
+          set -euo pipefail
+          [ "$(sha256sum "$RUNNER_TEMP/report/hadiff.txt" | cut -d' ' -f1)" = "$REPORT" ] || {
+            echo "::error::the report is not the one build produced"; exit 1; }
 
       # One pull request per regeneration, vocabulary-neutral or not. Whether
       # it also becomes a release is decided after the merge — see
@@ -320,8 +359,8 @@ jobs:
       - name: Open the regeneration PR
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          UPSTREAM: ${{ needs.extract.outputs.upstream }}
-          COMMIT: ${{ needs.extract.outputs.commit }}
+          UPSTREAM: ${{ needs.resolve.outputs.upstream }}
+          COMMIT: ${{ needs.resolve.outputs.commit }}
           BUMP: ${{ needs.build.outputs.bump }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
@@ -365,9 +404,9 @@ jobs:
             echo
             echo "hadiff verdict against main: \`${BUMP}\`"
             echo
-            echo '```'
-            cat "$RUNNER_TEMP/report/hadiff.txt"
-            echo '```'
+            echo '~~~~text'
+            tr -d '\000-\010\013-\037\177' < "$RUNNER_TEMP/report/hadiff.txt" | sed 's/~~~/~ ~ ~/g'
+            echo '~~~~'
             echo
             echo "After the merge, \`tag-on-regen-merge.yml\` classifies everything since the"
             echo "last release; if the vocabulary moved, the tag waits for the owner's"
@@ -398,7 +437,7 @@ jobs:
   # A failing guard stops the pipeline until a human acts; this makes sure a
   # human hears of it (the 2026.11 stall went unnoticed for 24 days).
   report-failure:
-    needs: [extract, build, push]
+    needs: [resolve, extract, build, push]
     if: failure() && github.repository_owner == 'SukramJ'
     runs-on: ubuntu-latest
     permissions:
@@ -408,7 +447,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          UPSTREAM: ${{ needs.extract.outputs.upstream }}
+          UPSTREAM: ${{ needs.resolve.outputs.upstream }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail

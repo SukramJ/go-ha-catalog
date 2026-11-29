@@ -69,3 +69,31 @@ func TestGofumptHasOnePin(t *testing.T) {
 		}
 	}
 }
+
+// TestStampOnlyPatternBites guards CR-P2-sup-35/-58: the pattern both
+// workflows use to let a regeneration change hacatalog.go only in its two
+// stamp lines must match those lines and nothing else.
+func TestStampOnlyPatternBites(t *testing.T) {
+	for _, wf := range []string{".github/workflows/regenerate-on-ha-release.yml", ".github/workflows/tag-on-regen-merge.yml"} {
+		raw, err := os.ReadFile(wf) // #nosec G304 -- a file of this repository.
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`STAMP='([^']+)'`).FindSubmatch(raw)
+		if m == nil {
+			t.Fatalf("%s: no STAMP pattern", wf)
+		}
+		stamp := regexp.MustCompile(string(m[1]))
+		for line, want := range map[string]bool{
+			`const SnapshotVersion = "2026.11.3"`:                  true,
+			`const SnapshotRef = "2026.11.3"`:                      true,
+			`const SnapshotVersion = "2026.11.3"; var x = 1`:       false,
+			`const SnapshotRef = "x" + os.Getenv("HOME")`:          false,
+			`func LoadMQTT() (MQTT, error) { return MQTT{}, nil }`: false,
+		} {
+			if got := stamp.MatchString(line); got != want {
+				t.Errorf("%s: STAMP matches %q = %v, want %v", wf, line, got, want)
+			}
+		}
+	}
+}

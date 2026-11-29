@@ -627,6 +627,8 @@ def extract_mqtt() -> dict[str, Any]:
         base={"device": {"identifiers": ["catalog-probe"]}},
         samples={"components": {}, "child_devices": []},
         optional=True,
+        member_optional=lambda member: member in out["device_discovery_schema"]
+        and not out["device_discovery_schema"][member]["required"],
     )
     out["device_info_required_one_of"] = _probe_required_one_of(
         schemas_mod,
@@ -693,6 +695,7 @@ def _probe_required_one_of(
     base: dict[str, Any],
     samples: dict[str, Any],
     optional: bool,
+    member_optional: Any = lambda _member: False,
 ) -> list[list[str]]:
     """Declare "at least one of `group`" only when core's own validator says so.
 
@@ -706,7 +709,10 @@ def _probe_required_one_of(
     """
     validate = getattr(module, function, None)
     if validate is None:
-        if not optional:
+        # optional only while no member of the group is optional in the
+        # schema: once one is, the rule lives somewhere, and a renamed
+        # validator must not turn it into [] silently.
+        if not optional or any(member_optional(m) for m in group):
             _fail(key, f"{module.__name__}.{function} is gone")
         return []
 

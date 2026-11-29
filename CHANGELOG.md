@@ -31,6 +31,18 @@ Every breaking change carries a **Migration** note.
   and `script/stamp.sh` already did; beta, rc and dev stamps are refused.
   **Migration:** none for consumers; the module only ever shipped stable
   stamps.
+- "No unit" is a member of the unit lists, spelled `""`:
+  `Relations.NumberDeviceClassUnits` has `aqi` and `ph` as `[""]` (was `[]`,
+  which read as "nothing listed" and now means "unitless only") and
+  `power_factor` as `["", "%"]`; `Units.Converters["unitless"]` gains `""`.
+  A consumer iterating the units meets an empty string it did not before.
+  hadiff calls this breaking. **Migration:** treat `""` as "no unit" (Home
+  Assistant's `None`).
+- The schema tables carry Home Assistant's `Exclusive`/`Inclusive` groups:
+  `SchemaKey.Exclusive`/`Inclusive` are filled where Home Assistant declares one (every entity platform) and on the
+  common entity and device-discovery schemas. hadiff calls the appearing
+  groups breaking. **Migration:** none for a reader that ignores the fields;
+  a validator built on the tables now refuses what Home Assistant refuses.
 
 ### Added
 
@@ -54,14 +66,23 @@ Every breaking change carries a **Migration** note.
   facts" section in its text) and calls the release breaking for a
   constraint tightened on something that existed: a key added as required,
   an `allowed` list appearing, a changed `type` or `discriminator`, an
-  `exclusive`/`inclusive` group appearing or changing, any change to a
-  `*required_one_of` list.
+  `exclusive`/`inclusive` group appearing or changing, a `*required_one_of`
+  list appearing or changing. A vanished constraint (`allowed`, `type`, a
+  group, a `*required_one_of` list gone or emptied), an empty
+  `*required_one_of` list and the first keys of an object that recorded none
+  are additive.
 - hadiff calls a release breaking when a generated constant changes its
   value or a data fact disappears (a table key, a list member, a table file,
   a `required` flip), listed in `removed_data` (review phase 0).
 
 ### Fixed
 
+- The list validators' whitelists are extracted: `SchemaKey.Allowed` is set
+  on `alarm_control_panel`'s and `vacuum`'s `supported_features` and on
+  `light`'s json-schema `supported_color_modes`, which were reported as
+  unconstrained lists. hadiff calls the appearing whitelists breaking.
+  **Migration:** none for a reader; a validator built on the tables refuses
+  a value outside the list, as Home Assistant does.
 - `infrared`'s `Discriminator` is `"schema"`, the key Home Assistant
   dispatches on; it was `"device_class"`, a key neither variant has. hadiff
   calls this breaking. **Migration:** select an infrared variant by the

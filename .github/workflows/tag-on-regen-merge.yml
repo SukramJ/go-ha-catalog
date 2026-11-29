@@ -25,6 +25,10 @@ name: "Release: tag a merged regeneration"
 # vocabulary-neutral merge asks nobody. Only the release App and the owner may
 # create v* tags (tag ruleset).
 #
+# The verdict, the version and the report come from the tools of the LAST
+# release tag, so the first release after a change to hadiff or
+# next-version.sh is better cut by hand (the November 2026 review's v0.5.0 is).
+#
 # To cut a release the diff does not justify — re-releasing an unchanged
 # catalog, say — push the tag by hand: release-on-tag.yml treats a hand-pushed
 # tag and an automatic one identically.
@@ -49,6 +53,7 @@ jobs:
       release: ${{ steps.pr.outputs.release }}
       bump: ${{ steps.diff.outputs.bump }}
       base: ${{ steps.diff.outputs.base }}
+      version: ${{ steps.diff.outputs.version }}
     steps:
       - name: Find the pull request behind the push
         id: pr
@@ -69,6 +74,12 @@ jobs:
           # skipped silently; fail loudly instead (the issue tells the owner).
           if [ -z "$REF" ] && [ "$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.author.login // ""')" = "sukramj-ha-catalog-regen[bot]" ]; then
             echo "::error::a regeneration commit without its pull request — re-run this workflow"
+            exit 1
+          fi
+          # The regeneration App opens only regen/ branches; anything else from
+          # it is not a regeneration and must not pass quietly.
+          if [ "$AUTHOR" = "sukramj-ha-catalog-regen[bot]" ] && [[ "$REF" != regen/* ]]; then
+            echo "::error::the regeneration App merged '$REF', which is not a regen/ branch"
             exit 1
           fi
           if [[ "$REF" == regen/* ]] && [ "$REPO" = "$GH_REPO" ] &&
@@ -105,6 +116,11 @@ jobs:
           OTHER="$(git diff --name-only "${SHA}^" "$SHA" |
             grep -vxF -f <(sed 's|^|data/|' script/tables.txt; echo gen_vocab.go; echo hacatalog.go) || true)"
           [ -z "$OTHER" ] || { echo "::error::the merge touched other paths:"; echo "$OTHER"; exit 1; }
+          # hacatalog.go is hand-written API: a regeneration may change only
+          # its two stamp lines.
+          STAMP='^const Snapshot(Version|Ref) = "[0-9A-Za-z._-]*"$'
+          diff <(git show "${SHA}^:hacatalog.go" | grep -vE "$STAMP") <(git show "${SHA}:hacatalog.go" | grep -vE "$STAMP") || {
+            echo "::error::the merge changed hacatalog.go beyond the snapshot stamp"; exit 1; }
 
       - name: Classify everything since the last release
         if: steps.pr.outputs.release == 'true'
@@ -113,7 +129,11 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          BASE="$(script/next-version.sh --latest)"
+          # The tools that judge this release come from the LAST release —
+          # already approved — not from the tree being released, which could
+          # otherwise rewrite its own report or version.
+          latest() { git tag --list 'v0.*' --sort=-v:refname | grep -E '^v0\.[0-9]+\.[0-9]+$' | head -1 || true; }
+          BASE="$(latest)"
           [ -n "$BASE" ] || { echo "::error::no release tag to classify against"; exit 1; }
           # A release already at or after this commit makes this run stale.
           if [ -n "$(git tag --list 'v*' --contains "$SHA")" ]; then
@@ -121,26 +141,56 @@ jobs:
             echo "bump=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # hadiff compares directories, so both sides have to be materialised
-          # out of git rather than diffed in place.
+          # Tools that changed since the last release would judge this one with
+          # the old rules: such a release is cut by hand (CLAUDE.md).
+          if ! git diff --quiet "$BASE" "$SHA" -- script/hadiff script/internal script/next-version.sh; then
+            echo "::error::hadiff or next-version.sh changed since $BASE — tag this release by hand (CLAUDE.md, Versioning and release)"
+            exit 1
+          fi
+          T="$RUNNER_TEMP/trusted"
+          git worktree add --detach "$T" "$BASE"
+          # hadiff compares directories, so both sides are materialised out of
+          # git, table by table with git show: git archive would follow the
+          # released tree's .gitattributes (export-subst, export-ignore).
           B="$RUNNER_TEMP/before"; A="$RUNNER_TEMP/after"
-          mkdir -p "$B" "$A" "$RUNNER_TEMP/report"
-          git archive "$BASE" data | tar -x -C "$B"
-          git archive "$SHA"  data | tar -x -C "$A"
+          mkdir -p "$B/data" "$A/data" "$RUNNER_TEMP/report"
+          while read -r f; do
+            git show "$BASE:data/$f" > "$B/data/$f" 2>/dev/null || true
+            git show "$SHA:data/$f" > "$A/data/$f"
+          done < <(git show "$SHA:script/tables.txt")
 
-          go build -o "$RUNNER_TEMP/hadiff" ./script/hadiff
+          (cd "$T" && go build -o "$RUNNER_TEMP/hadiff" ./script/hadiff)
           # hadiff exits non-zero to signal a verdict, so it must not abort the
           # step; the JSON is the contract, the exit code only a convenience.
           set +e
           "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" -format json > "$RUNNER_TEMP/hadiff.json"
           set -e
           cat "$RUNNER_TEMP/hadiff.json"
+          BUMP="$(jq -er .bump "$RUNNER_TEMP/hadiff.json")"
+          VERSION=""
+          if [ "$BUMP" != none ]; then
+            VERSION="$(cd "$T" && script/next-version.sh "$BUMP")"
+            [[ "$VERSION" =~ ^v0\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version '$VERSION'"; exit 1; }
+          fi
           {
-            echo "bump=$(jq -er .bump "$RUNNER_TEMP/hadiff.json")"
+            echo "bump=$BUMP"
             echo "base=$BASE"
+            echo "version=$VERSION"
           } >> "$GITHUB_OUTPUT"
+          # Everything the tag would ship, not only the data: every commit
+          # since the last release and the files outside the generated ones.
+          # No control characters (key names come from Home Assistant; hadiff
+          # quotes those that carry one); UTF-8 units such as µg/m³ stay.
           { echo "Changes since ${BASE}:"; echo;
-            "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" || true; } > "$RUNNER_TEMP/report/hadiff.txt"
+            "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" || true
+            echo; echo "Commits since ${BASE}:"; git log --format='  %h %s' "${BASE}..${SHA}"
+            echo; echo "Files changed since ${BASE} besides data/ and gen_vocab.go:"
+            git diff --name-status "$BASE" "$SHA" -- . ':(exclude)gen_vocab.go' |
+              grep -vxF -f <(git show "$SHA:script/tables.txt" | sed 's|^|M\tdata/|') | sed 's/^/  /' || true
+          } | tr -d '\000-\010\013-\037\177' | sed 's/~~~/~ ~ ~/g' > "$RUNNER_TEMP/report/hadiff.txt"
+          # The owner approves on the run page: the whole report goes there.
+          { echo "## Release ${VERSION:-(none)} — ${BUMP} since ${BASE}"; echo; echo '~~~~text';
+            cat "$RUNNER_TEMP/report/hadiff.txt"; echo '~~~~'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the report for the tag
         if: steps.pr.outputs.release == 'true' && steps.diff.outputs.bump != 'none'
@@ -184,7 +234,7 @@ jobs:
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # next-version.sh reads the tag list.
+          # The tag list (git only; no script of the tree runs in this job).
           fetch-depth: 0
           persist-credentials: false
 
@@ -199,15 +249,18 @@ jobs:
           SHA: ${{ github.sha }}
           BUMP: ${{ needs.classify.outputs.bump }}
           BASE: ${{ needs.classify.outputs.base }}
+          VERSION: ${{ needs.classify.outputs.version }}
           TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
+          # git only while the token is here: nothing from the tree runs.
           # The release the diff was computed against must still be the last
           # one, else the report would not cover what this tag ships.
-          test "$(script/next-version.sh --latest)" = "$BASE"
+          LATEST="$(git tag --list 'v0.*' --sort=-v:refname | grep -E '^v0\.[0-9]+\.[0-9]+$' | head -1 || true)"
+          test "$LATEST" = "$BASE"
           [ -z "$(git tag --list 'v*' --contains "$SHA")" ] || { echo "already released"; exit 0; }
-          VERSION="$(script/next-version.sh "$BUMP")"
+          [[ "$VERSION" =~ ^v0\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version '$VERSION'"; exit 1; }
           # Read the snapshot off the commit being tagged — the committed
           # constant is the one consumers will see.
           UPSTREAM="$(git show "${SHA}:hacatalog.go" |
