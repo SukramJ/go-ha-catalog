@@ -75,8 +75,8 @@ func TestParticulateSizesAreInitialisms(t *testing.T) {
 				continue
 			}
 			seen++
-			if got := Ident(v); got != strings.ToUpper(v) {
-				t.Errorf("%s: Ident(%q) = %q, want %q — add it to initialisms", key, v, got, strings.ToUpper(v))
+			if got, want := Ident(v), strings.ToUpper(v); got != want {
+				t.Errorf("%s: Ident(%q) = %q, want %q — add it to initialisms", key, v, got, want)
 			}
 		}
 	}

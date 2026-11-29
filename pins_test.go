@@ -21,7 +21,7 @@ func TestGofumptHasOnePin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pin := regexp.MustCompile(`(?m)^GOFUMPT_VERSION[ \t]*\??=[ \t]*(v[0-9][0-9.]*)$`)
+	pin := regexp.MustCompile(`(?m)^GOFUMPT_VERSION[ \t]*\??=[ \t]*(v\d[0-9.]*)$`)
 	if n := len(pin.FindAll(raw, -1)); n != 1 {
 		t.Fatalf("Makefile has %d GOFUMPT_VERSION lines of the shape script/stamp.sh reads, want 1", n)
 	}
@@ -29,7 +29,7 @@ func TestGofumptHasOnePin(t *testing.T) {
 	// The places a pin can live: the root files, the scripts, the workflows
 	// and the agent definitions. Not the whole tree: review notes may name
 	// old pins, and untracked work directories (a core checkout) are not ours.
-	literal := regexp.MustCompile(`gofumpt@v[0-9]`)
+	literal := regexp.MustCompile(`gofumpt@v\d`)
 	check := func(path string) {
 		content, err := os.ReadFile(path) // #nosec G304 -- a file of this repository.
 		if err != nil {

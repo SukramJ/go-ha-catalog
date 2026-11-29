@@ -523,7 +523,7 @@ func TestSnapshotConstantsMatchTheData(t *testing.T) {
 // Home Assistant's CalVer and a `git describe --tags` of it. The patterns are
 // script/gen's (snapshot.check), which refuses any other stamp.
 func TestSnapshotStampsAreWellFormed(t *testing.T) {
-	version := regexp.MustCompile(`^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$`)
+	version := regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+$`)
 	ref := regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
 	if !version.MatchString(SnapshotVersion) {
 		t.Errorf("SnapshotVersion = %q, not a Home Assistant CalVer", SnapshotVersion)
@@ -562,7 +562,8 @@ func TestSchemaKeyTypesAreUsable(t *testing.T) {
 
 	typed := 0
 	for platform, schema := range mqtt.Platforms {
-		all := []map[string]SchemaKey{schema.Keys}
+		all := make([]map[string]SchemaKey, 0, 1+len(schema.Variants))
+		all = append(all, schema.Keys)
 		for _, v := range schema.Variants {
 			all = append(all, v.Keys)
 		}

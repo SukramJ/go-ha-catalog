@@ -75,7 +75,7 @@ type snapshot struct {
 // script/stamp.sh checks it against; hacatalog_test.go pins the same pair for
 // the stamped constants.
 var (
-	versionPattern = regexp.MustCompile(`^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$`)
+	versionPattern = regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+$`)
 	refPattern     = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
 )
 

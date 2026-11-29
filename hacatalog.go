@@ -387,7 +387,7 @@ func cloneJSON(v any) any {
 		return cloneMap(v, cloneJSON)
 	case []any:
 		if v == nil {
-			return v
+			return []any(nil) // a decoded null slice stays a typed nil
 		}
 		out := make([]any, len(v))
 		for i, e := range v {
