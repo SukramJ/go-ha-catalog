@@ -58,6 +58,23 @@ export; line numbers below were re-measured there.
   `$(GOFUMPT) -w` line (verifier: harmless) — yours with
   `regenerate-container`.
 
+## Stage 2 (decision 18, gen-52, data-50, -51, -56: Go side)
+
+Commits `0b5e77e`..`f4f3984`. The data comes from the coordinator's
+regeneration; the three tests marked red pass only once it lands.
+
+| ID | Commit | Change; test |
+| --- | --- | --- |
+| CR-P1-gen-52 | `0b5e77e` | `SchemaKey.Exclusive`, `SchemaKey.Inclusive` (string, `omitempty`), CHANGELOG. `TestExclusiveAndInclusiveGroups` (**red until data**): the five core groups at 2026.10.4 (`schemas.py:81-83`, `:99`; `image.py:67-68`; `fan.py:144-149`; `climate.py:309-314`; `humidifier.py:123-128`) and every group ≥ 2 members in its schema |
+| decision 18 | `426f7e2` | `MQTT.EntityPlatforms`, `BundleDeviceInfoSchema`, `ChildDeviceDiscoverySchema`, `DeviceDiscoveryRequiredOneOf`, `DeviceInfoRequiredOneOf`; clones (`cloneGroups` per inner list); `SupportedComponents` vs `EntityPlatforms` doc; CHANGELOG. `TestDeviceBundleSchema` rewritten per G "Decision 14 design" point 4 (all five bullets), passing on the 10.4 shape (components Required, groups `[]`) and the 11.3 shape (group). **Red until data** (`EntityPlatforms`, `BundleDeviceInfoSchema` empty). `TestEveryTableDecodesWithoutLoss` and `TestLoadResultsShareNothing` already cover the new fields |
+| CR-P1-data-50 | `ca05c9f` | `TestDispatchingPlatforms` wants infrared `schema` and checks every dispatching platform for self-consistency: the discriminator is a key of each variant, Required or defaulting to a variant name (light: Optional, default `basic`), and admits each variant name where it has `Allowed`. **Red until data**. CHANGELOG "Fixed" line with migration |
+| CR-P1-data-51 | `e4f71d2` | Docs on `NumberDeviceClassUnits`, `Sensor.DeviceClassUnits`, `Units.Converters`: `""` = no unit (core's None), absent key = unconstrained. No test of mine; G's `TestNoUnitIsAUnit` belongs with the data |
+| CR-P1-data-56 | `f4f3984` | `ColorMode` doc in `vocab.go` (regenerated `gen_vocab.go`): `Valid` covers the enum incl. `unknown`; the MQTT whitelist is the json variant's `supported_color_modes` `Allowed` (empty until the extractor descends into `[In(…)]`) |
+
+Red at `f4f3984` with today's data, by design: `TestDispatchingPlatforms`,
+`TestDeviceBundleSchema`, `TestExclusiveAndInclusiveGroups`. Everything else
+green (hadiff, gen, vocab, root), `go vet ./...` clean, pinned gofumpt clean.
+
 ## Acceptance runs (2026-11-29, at `9c7e8e1`)
 
 - `GOMAXPROCS=2 go test -race -count=1 -p 2 ./script/hadiff/ ./script/gen/ ./script/internal/vocab/` — ok
