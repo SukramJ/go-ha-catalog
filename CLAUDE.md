@@ -5,13 +5,19 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 ## Commands
 
 ```sh
+make setup                        # install the pinned gofumpt and golangci-lint (as CI)
 make check                        # vet + fmt-check + lint + race tests — the gate
 make test                         # race tests only
+make fuzz-smoke                   # every Fuzz target for 10 s
 make regenerate HA_CORE=../core   # full regeneration: extract + codegen + stamp + test
 make generate                     # only re-run the Go codegen from committed data/
 make snapshot-version             # the embedded HA CalVer
 go test -run TestName ./...       # a single test
 ```
+
+`make setup` installs with `go install`, i.e. into `$(go env GOPATH)/bin`
+(`~/go/bin` by default); that directory must be on `PATH`, or `make check`
+stops at `fmt-check` with `gofumpt: command not found`.
 
 No external Go dependencies; `go.mod` has no `require` block, and it stays that
 way. The extractor's Python venv (`.venv/`) is gitignored and built on demand.
@@ -23,7 +29,7 @@ should be preserved. It ships the Home Assistant MQTT-discovery vocabulary as
 an embedded Go module: typed constants for the closed vocabularies, decoded
 tables for everything relational. It does **not** decide which device class
 suits a parameter, validate a payload, or build a topic. That belongs in
-`go-hamqtt`. Resist adding resolution logic here — six consumers pin this
+`go-hamqtt`. Resist adding resolution logic here — ten consumers pin this
 module and each needs a different policy on top of the same facts.
 
 Recorded as ADR 0070 in openccu-loom.
@@ -40,7 +46,12 @@ Recorded as ADR 0070 in openccu-loom.
 - `script/extract.py` — the two-stage extractor. Stage 0 reads the JSON Home
   Assistant itself generates (hassfest keeps it current in HA's CI); Stage 1
   imports `homeassistant` and introspects it.
-- `script/gen/` — turns `data/enums.json` plus the platform list into Go.
+- `script/gen/` — turns `data/enums.json` plus the platform list into Go. It
+  fails on a missing vocabulary, on two values that map to one identifier and
+  on a malformed snapshot stamp, rather than warn.
+- `script/internal/vocab/` — the one rule for which values become constants
+  and what they are called; `script/gen` writes it, `script/hadiff` diffs it.
+- `script/hadiff/` — classifies a regeneration for the release workflows.
 - `script/regenerate.sh` — owns the venv, runs both, stamps the constants.
 
 ## Two traps in the extractor, both silent
@@ -83,10 +94,16 @@ hand-ported Go with a source reference comment:
 
 ## Versioning and release
 
-Module tags are SemVer; `SnapshotVersion` is HA's CalVer. Additive catalog
-changes bump the minor, a removed constant bumps the major — a removal is a
-compile error downstream, and consumers' `dependabot-auto-merge` only
-auto-merges non-major bumps, which is where the review gate belongs.
+Module tags are SemVer, held in v0 (`script/next-version.sh`);
+`SnapshotVersion` is HA's CalVer. hadiff's verdict sets the bump: **breaking**
+— a generated constant removed or changed in value, or a data-only fact
+removed (a table key, a list member such as a unit, a whole table, a
+`required` flip) — bumps the **minor** (`v0.4.0` → `v0.5.0`); **additive** —
+new constants, new keys, changed defaults — bumps the patch. In v0 a breaking
+change is therefore not a major bump, and consumers' `dependabot-auto-merge`
+does not hold it back by itself: the gate is each consumer's explicit
+exclusion of go-ha-catalog from auto-merge, and the owner's approval of the
+tag job (decision 11 of the 2026-11 review) once it exists.
 
 `.github/workflows/regenerate-on-ha-release.yml` polls the
 `home-assistant/core` releases API daily, regenerates on a new stable tag, and

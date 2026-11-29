@@ -62,8 +62,12 @@ hard-codes a unit spelling is exactly the bug `AmbiguousUnits` exists to catch.
 Two decoupled schemes, as in
 [go-openccu-data](https://github.com/SukramJ/go-openccu-data):
 
-- Module tags are **SemVer**. Additive catalog changes bump the minor; a
-  removed constant is a compile error for consumers, so it bumps the major.
+- Module tags are **SemVer**, held in v0. A breaking catalog change — a
+  removed or re-valued constant (a compile error or a silent meaning change
+  for consumers), or a removed data fact such as a schema key, a unit or a
+  `required` flip — bumps the minor (`v0.4.0` → `v0.5.0`); an additive change
+  bumps the patch. Consumers therefore exclude go-ha-catalog from Dependabot
+  auto-merge rather than rely on a major bump.
 - `SnapshotVersion` is Home Assistant's **CalVer** (`2026.9.1`) — an upstream
   CalVer can never be a Go major version. `SnapshotRef` records the exact
   checkout, so a catalog cut from a beta is distinguishable from one cut from
@@ -86,6 +90,18 @@ make snapshot-version
 
 `make regenerate` builds a venv from Home Assistant's own `requirements.txt`;
 the first run is slow.
+
+## Development
+
+```sh
+make setup        # the pinned gofumpt and golangci-lint, as CI uses them
+make check        # vet + gofumpt + golangci-lint + race tests
+make fuzz-smoke   # every Fuzz target for 10 s
+```
+
+`make setup` installs into `$(go env GOPATH)/bin` (`~/go/bin` by default);
+put that directory on `PATH`, or `make check` fails with
+`gofumpt: command not found`.
 
 ## Licensing
 
