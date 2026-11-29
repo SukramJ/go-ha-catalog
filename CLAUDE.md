@@ -122,6 +122,8 @@ change is therefore not a major bump, and consumers' `dependabot-auto-merge`
 does not hold it back by itself: the gate is each consumer's explicit
 exclusion of go-ha-catalog from auto-merge, and the owner's approval of the
 tag job in the `release` environment (decision 11 of the 2026-11 review).
+Every API break gets a line and a migration note under "Unreleased" in
+`CHANGELOG.md` in the pull request that makes it (decision 4).
 
 `.github/workflows/regenerate-on-ha-release.yml` polls the
 `home-assistant/core` releases API daily and regenerates on a new stable tag
