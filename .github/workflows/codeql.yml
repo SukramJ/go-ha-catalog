@@ -22,22 +22,37 @@ concurrency:
 
 jobs:
   analyze:
-    name: codeql (go)
+    name: codeql (${{ matrix.language }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Go's CodeQL extractor requires a real compile (build-mode: none is
+          # rejected for Go). autobuild runs the module's `go build`.
+          - language: go
+            build-mode: autobuild
+          # The workflows and the extractor run with write tokens nearby; scan
+          # them too.
+          - language: actions
+            build-mode: none
+          - language: python
+            build-mode: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.language == 'go'
         with:
           go-version-file: go.mod
           cache: true
       - name: Initialize CodeQL
         uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
-          languages: go
-          # Go's CodeQL extractor requires a real compile (build-mode: none is
-          # rejected for Go). autobuild runs the module's `go build`.
-          build-mode: autobuild
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
-          category: "/language:go"
+          category: "/language:${{ matrix.language }}"

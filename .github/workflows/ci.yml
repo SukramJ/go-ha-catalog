@@ -1,7 +1,8 @@
 # GitHub Actions CI for go-ha-catalog.
 #
-# Two jobs: lint (go vet + gofumpt + golangci-lint) and test (race detector
-# across the OS triplet consumers build on). The catalog itself is committed,
+# Jobs: lint (go vet + gofumpt + golangci-lint + codegen), test (race
+# detector across the OS triplet consumers build on), fuzz (10 s per fuzz
+# target, `make fuzz-smoke`) and vuln (govulncheck). The catalog itself is committed,
 # so CI never needs Python or a Home Assistant checkout — regeneration is a
 # separate, scheduled workflow.
 name: ci
@@ -28,6 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -70,6 +73,8 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -79,3 +84,32 @@ jobs:
           # Race detector requires CGo; enable just for this step.
           CGO_ENABLED: "1"
         run: go test -race -count=1 -timeout=120s ./...
+
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: fuzz smoke (10 s per Fuzz target)
+        run: make fuzz-smoke
+
+  vuln:
+    name: vuln
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: govulncheck
+        # Pinned like gofumpt and golangci-lint above; bumped by hand.
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...

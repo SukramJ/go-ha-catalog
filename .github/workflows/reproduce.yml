@@ -1,0 +1,93 @@
+name: "Regenerate: reproduce the committed catalog"
+# Weekly provenance check: re-extracts data/ from the Home Assistant release
+# recorded in data/snapshot.json and fails when the result differs from what
+# is committed. A hand-edited table, or one that cannot be reproduced from
+# its stated source, shows up here.
+#
+# Unprivileged like the extract job of regenerate-on-ha-release.yml: read-only
+# token, no secret, no cache, no persisted credentials.
+#
+# yamllint disable-line rule:truthy
+on:
+  schedule:
+    - cron: "41 4 * * 0" # weekly Sunday 04:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reproduce
+  cancel-in-progress: true
+
+jobs:
+  reproduce:
+    if: github.repository_owner == 'SukramJ'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout go-ha-catalog
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The recorded commit when there is one; before the first regeneration
+      # that records it, the release tag, resolved now.
+      - name: Read the recorded source
+        id: src
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="$(jq -er .version data/snapshot.json)"
+          [[ "$VERSION" =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]] || { echo "::error::bad version $VERSION"; exit 1; }
+          SHA="$(jq -r '.commit // empty' data/snapshot.json)"
+          if [ -z "$SHA" ]; then
+            OBJ="$(gh api "repos/home-assistant/core/git/ref/tags/$VERSION" --jq '.object.type + " " + .object.sha')"
+            read -r TYPE SHA <<<"$OBJ"
+            if [ "$TYPE" = "tag" ]; then
+              SHA="$(gh api "repos/home-assistant/core/git/tags/$SHA" --jq .object.sha)"
+            fi
+          fi
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::cannot resolve $VERSION"; exit 1; }
+          echo "commit=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout home-assistant/core at that commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: home-assistant/core
+          ref: ${{ steps.src.outputs.commit }}
+          path: ha-core
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: ha-core/.python-version
+
+      - name: Extract
+        run: |
+          set -euo pipefail
+          cp data/snapshot.json "$RUNNER_TEMP/snapshot.committed.json"
+          EXTRACT_ONLY=1 script/regenerate.sh ha-core
+
+      - name: Compare with the committed tables
+        run: |
+          set -euo pipefail
+          # The tables byte for byte; snapshot.json by the fields the committed
+          # one carries (an older one has no `commit`).
+          git diff --exit-code -- data ':!data/snapshot.json'
+          jq -S 'to_entries | map(select(.key != "commit")) | from_entries' "$RUNNER_TEMP/snapshot.committed.json" > "$RUNNER_TEMP/a.json"
+          jq -S 'to_entries | map(select(.key != "commit")) | from_entries' data/snapshot.json > "$RUNNER_TEMP/b.json"
+          diff -u "$RUNNER_TEMP/a.json" "$RUNNER_TEMP/b.json"
+          if jq -e .commit "$RUNNER_TEMP/snapshot.committed.json" >/dev/null; then
+            test "$(jq -r .commit "$RUNNER_TEMP/snapshot.committed.json")" = "$(jq -r .commit data/snapshot.json)"
+          fi
+          NEW="$(git status --porcelain --untracked-files=all -- data | grep -v ' data/snapshot.json$' || true)"
+          [ -z "$NEW" ] || { echo "::error::tables differ from the extraction:"; echo "$NEW"; exit 1; }
