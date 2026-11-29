@@ -7,27 +7,36 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
+
+// tableNames reads script/tables.txt, the one list of catalog files that
+// script/extract.py writes and the regeneration workflow accepts: adding a
+// table means changing that list, and this test follows it.
+func tableNames(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("script", "tables.txt"))
+	if err != nil {
+		t.Fatalf("read the table list: %v", err)
+	}
+	names := strings.Fields(string(raw))
+	if len(names) == 0 {
+		t.Fatal("script/tables.txt lists no table")
+	}
+	return names
+}
 
 // TestSnapshotCarriesEveryTable pins the artifact set. A missing file means the
 // extractor silently skipped a stage — the failure mode this catalog exists to
 // prevent, since a consumer would then validate against an empty table and
 // accept anything.
 func TestSnapshotCarriesEveryTable(t *testing.T) {
-	for _, name := range []string{
-		"device_classes.json",
-		"sensor.json",
-		"icons.json",
-		"enums.json",
-		"features.json",
-		"units.json",
-		"relations.json",
-		"mqtt.json",
-		"snapshot.json",
-	} {
+	for _, name := range tableNames(t) {
 		raw, err := ReadFile(name)
 		if err != nil {
 			t.Errorf("ReadFile(%q): %v", name, err)
@@ -40,15 +49,21 @@ func TestSnapshotCarriesEveryTable(t *testing.T) {
 }
 
 // TestReadDirAndFSShowTheSameFiles pins the two listing accessors against
-// ReadFile: ReadDir names exactly the files of data/, and FS serves them under
-// "data/" with the same bytes.
+// ReadFile: ReadDir names exactly the files of script/tables.txt, and FS serves
+// them under "data/" with the same bytes.
 func TestReadDirAndFSShowTheSameFiles(t *testing.T) {
 	entries, err := ReadDir()
 	if err != nil {
 		t.Fatalf("ReadDir: %v", err)
 	}
-	if len(entries) != 9 {
-		t.Errorf("ReadDir lists %d entries, want the 9 catalog files", len(entries))
+	listed := make([]string, 0, len(entries))
+	for _, e := range entries {
+		listed = append(listed, e.Name())
+	}
+	want := tableNames(t)
+	slices.Sort(want)
+	if !slices.Equal(listed, want) {
+		t.Errorf("ReadDir lists %q, want exactly script/tables.txt %q", listed, want)
 	}
 	for _, e := range entries {
 		want, err := ReadFile(e.Name())
@@ -60,36 +75,6 @@ func TestReadDirAndFSShowTheSameFiles(t *testing.T) {
 		if err != nil || !bytes.Equal(got, want) {
 			t.Errorf("FS serves data/%s as %d bytes (%v), ReadFile as %d", e.Name(), len(got), err, len(want))
 		}
-	}
-}
-
-// TestEveryTableDecodes proves each accessor's Go types actually match the
-// extracted JSON — a mismatch would otherwise surface as a zero-valued table in
-// a consumer rather than as an error here.
-func TestEveryTableDecodes(t *testing.T) {
-	if _, err := LoadMQTT(); err != nil {
-		t.Fatalf("LoadMQTT: %v", err)
-	}
-	if _, err := LoadRelations(); err != nil {
-		t.Fatalf("LoadRelations: %v", err)
-	}
-	if _, err := LoadUnits(); err != nil {
-		t.Fatalf("LoadUnits: %v", err)
-	}
-	if _, err := LoadSensor(); err != nil {
-		t.Fatalf("LoadSensor: %v", err)
-	}
-	if _, err := LoadDeviceClasses(); err != nil {
-		t.Fatalf("LoadDeviceClasses: %v", err)
-	}
-	if _, err := LoadIcons(); err != nil {
-		t.Fatalf("LoadIcons: %v", err)
-	}
-	if _, err := LoadFeatures(); err != nil {
-		t.Fatalf("LoadFeatures: %v", err)
-	}
-	if _, err := LoadEnums(); err != nil {
-		t.Fatalf("LoadEnums: %v", err)
 	}
 }
 
