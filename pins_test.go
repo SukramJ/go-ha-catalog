@@ -26,34 +26,43 @@ func TestGofumptHasOnePin(t *testing.T) {
 		t.Fatalf("Makefile has %d GOFUMPT_VERSION lines of the shape script/stamp.sh reads, want 1", n)
 	}
 
+	// The places a pin can live: the root files, the scripts, the workflows
+	// and the agent definitions. Not the whole tree: review notes may name
+	// old pins, and untracked work directories (a core checkout) are not ours.
 	literal := regexp.MustCompile(`gofumpt@v[0-9]`)
-	err = filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+	check := func(path string) {
+		content, err := os.ReadFile(path) // #nosec G304 -- a file of this repository.
 		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			switch d.Name() {
-			// History (review notes) may name old pins; .venv and held/ are
-			// untracked.
-			case ".git", ".venv", "notes", "held", "data":
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if filepath.Ext(path) == ".go" {
-			return nil // this file names the pattern, not a pin
-		}
-		content, err := os.ReadFile(path) // #nosec G304 -- a walk of this repository.
-		if err != nil {
-			return err
+			t.Error(err)
+			return
 		}
 		if loc := literal.FindIndex(content); loc != nil {
 			t.Errorf("%s pins gofumpt itself (%q); take the version from the Makefile's GOFUMPT_VERSION",
 				path, content[loc[0]:min(loc[1]+8, len(content))])
 		}
-		return nil
-	})
+	}
+	roots, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, e := range roots {
+		if e.Type().IsRegular() {
+			check(e.Name())
+		}
+	}
+	for _, dir := range []string{".github", ".claude", "script"} {
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			// Go files name the pattern (this test), not a pin.
+			if d.Type().IsRegular() && filepath.Ext(path) != ".go" {
+				check(path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
