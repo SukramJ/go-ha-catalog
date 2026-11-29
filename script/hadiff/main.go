@@ -6,17 +6,26 @@
 // It exists to drive the unattended release: the workflow needs to know whether
 // a regenerated catalog is a minor bump, a major one, or nothing at all.
 //
-// The classification is deliberately narrow. "Breaking" means exactly one
-// thing: a value disappeared that [script/gen] had turned into a Go constant —
-// a platform name or a vocabulary member. Those are compile errors in every
-// consumer. Everything else — a new schema key, a changed default, a unit
-// moving between device classes — is data a consumer looks up at runtime, and
-// no amount of it can stop a build.
+// "Breaking" means a fact a consumer may rely on is gone or changed:
 //
-// Anything else would either cry wolf (schema defaults churn between HA
-// releases) or stay silent on the one change that actually breaks a build.
+//   - a generated Go constant disappeared (a compile error downstream) or
+//     changed its value (Valid and the wire value move under the same name).
+//     The constants are computed with script/gen's own rule
+//     (script/internal/vocab), not from the raw values, so a regeneration that
+//     re-points a constant cannot pass as an addition;
+//   - a data-only fact disappeared: an object key in any table (a schema key,
+//     a device class, an abbreviation, an ambiguous unit), a member of a list
+//     (a unit, a state class), a whole table file, or a schema key's
+//     `required` flag flipped in either direction.
 //
-// Exit codes: 0 identical, 1 additive, 2 breaking, 3 error.
+// Everything else — a new key, a changed default, a changed icon — is
+// additive: data a consumer looks up at runtime that no longer-standing fact
+// contradicts. Defaults churn between Home Assistant releases and are left out
+// on purpose.
+//
+// Exit codes: 0 identical, 1 additive, 2 breaking, 3 error (nothing is written
+// to stdout then; a collision in either catalog is an error, as it is for
+// script/gen).
 package main
 
 import (
@@ -24,11 +33,14 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+
+	"sukramj.dev/go-ha-catalog/script/internal/vocab"
 )
 
 const (
@@ -38,90 +50,150 @@ const (
 	exitError     = 3
 )
 
-// identities is the set of names that become Go constants, keyed
-// "<vocabulary>/<value>" so a value moving between vocabularies is visible.
-type identities map[string]struct{}
+// constants maps every generated constant's Go name to its value.
+type constants map[string]string
+
+// result is the JSON contract the release workflows read.
+type result struct {
+	Verdict     string   `json:"verdict"`      // identical | additive | breaking
+	Bump        string   `json:"bump"`         // none | minor | major
+	Added       []string `json:"added"`        // new constants: Name = "value"
+	Removed     []string `json:"removed"`      // vanished constants: Name = "value"
+	Changed     []string `json:"changed"`      // constants whose value changed
+	RemovedData []string `json:"removed_data"` // vanished data-only facts
+	DataChanged bool     `json:"data_changed"` // any table file differs
+}
 
 func main() {
-	oldDir := flag.String("old", "", "previous data/ directory")
-	newDir := flag.String("new", "", "regenerated data/ directory")
-	format := flag.String("format", "text", "text or json")
-	flag.Parse()
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
 
+// run is main without the process: it returns the exit code.
+func run(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("hadiff", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	oldDir := fs.String("old", "", "previous data/ directory")
+	newDir := fs.String("new", "", "regenerated data/ directory")
+	format := fs.String("format", "text", "text or json")
+	if err := fs.Parse(args); err != nil {
+		return exitError
+	}
 	if *oldDir == "" || *newDir == "" {
-		fmt.Fprintln(os.Stderr, "hadiff: -old and -new are required")
-		os.Exit(exitError)
+		_, _ = fmt.Fprintln(stderr, "hadiff: -old and -new are required")
+		return exitError
+	}
+	if *format != "text" && *format != "json" {
+		_, _ = fmt.Fprintf(stderr, "hadiff: -format %q: want text or json\n", *format)
+		return exitError
 	}
 
-	oldIDs, err := load(*oldDir)
+	res, code, err := compare(*oldDir, *newDir)
 	if err != nil {
-		fatal(err)
-	}
-	newIDs, err := load(*newDir)
-	if err != nil {
-		fatal(err)
-	}
-
-	added := diff(newIDs, oldIDs)
-	removed := diff(oldIDs, newIDs)
-
-	// Data churn outside the generated identities still warrants a release —
-	// a consumer validating against a schema wants the new keys — it just is
-	// never breaking.
-	dataChanged, err := treesDiffer(*oldDir, *newDir)
-	if err != nil {
-		fatal(err)
-	}
-
-	result := struct {
-		Verdict     string   `json:"verdict"`
-		Bump        string   `json:"bump"`
-		Added       []string `json:"added"`
-		Removed     []string `json:"removed"`
-		DataChanged bool     `json:"data_changed"`
-	}{Added: added, Removed: removed, DataChanged: dataChanged}
-
-	code := exitIdentical
-	switch {
-	case len(removed) > 0:
-		result.Verdict, result.Bump, code = "breaking", "major", exitBreaking
-	case len(added) > 0 || dataChanged:
-		result.Verdict, result.Bump, code = "additive", "minor", exitAdditive
-	default:
-		result.Verdict, result.Bump = "identical", "none"
+		_, _ = fmt.Fprintln(stderr, "hadiff:", err)
+		return exitError
 	}
 
 	if *format == "json" {
-		enc := json.NewEncoder(os.Stdout)
+		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(result); err != nil {
-			fatal(err)
+		if err := enc.Encode(res); err != nil {
+			_, _ = fmt.Fprintln(stderr, "hadiff:", err)
+			return exitError
 		}
-		os.Exit(code)
+		return code
 	}
-
-	fmt.Printf("verdict: %s (bump: %s)\n", result.Verdict, result.Bump)
-	if len(added) > 0 {
-		fmt.Printf("\nadded (%d):\n", len(added))
-		for _, id := range added {
-			fmt.Printf("  + %s\n", id)
-		}
-	}
-	if len(removed) > 0 {
-		fmt.Printf("\nremoved (%d) — these are compile errors for consumers:\n", len(removed))
-		for _, id := range removed {
-			fmt.Printf("  - %s\n", id)
-		}
-	}
-	if len(added) == 0 && len(removed) == 0 && dataChanged {
-		fmt.Println("\nno vocabulary change; tables changed (schema keys, defaults, relations)")
-	}
-	os.Exit(code)
+	writeText(stdout, res)
+	return code
 }
 
-// load collects the identities that script/gen turns into Go constants.
-func load(dir string) (identities, error) {
-	out := identities{}
+// compare classifies the change from oldDir to newDir.
+func compare(oldDir, newDir string) (res result, code int, err error) {
+	oldC, err := load(oldDir)
+	if err != nil {
+		return res, exitError, err
+	}
+	newC, err := load(newDir)
+	if err != nil {
+		return res, exitError, err
+	}
+	dataChanged, err := treesDiffer(oldDir, newDir)
+	if err != nil {
+		return res, exitError, err
+	}
+	removedData, err := removedFacts(oldDir, newDir)
+	if err != nil {
+		return res, exitError, err
+	}
+
+	res = result{
+		Added:       []string{},
+		Removed:     []string{},
+		Changed:     []string{},
+		RemovedData: removedData,
+		DataChanged: dataChanged,
+	}
+	for name, v := range newC {
+		if _, ok := oldC[name]; !ok {
+			res.Added = append(res.Added, fmt.Sprintf("%s = %q", name, v))
+		}
+	}
+	for name, v := range oldC {
+		nv, ok := newC[name]
+		switch {
+		case !ok:
+			res.Removed = append(res.Removed, fmt.Sprintf("%s = %q", name, v))
+		case nv != v:
+			res.Changed = append(res.Changed, fmt.Sprintf("%s: %q -> %q", name, v, nv))
+		}
+	}
+	sort.Strings(res.Added)
+	sort.Strings(res.Removed)
+	sort.Strings(res.Changed)
+
+	switch {
+	case len(res.Removed) > 0 || len(res.Changed) > 0 || len(res.RemovedData) > 0:
+		res.Verdict, res.Bump, code = "breaking", "major", exitBreaking
+	case len(res.Added) > 0 || dataChanged:
+		res.Verdict, res.Bump, code = "additive", "minor", exitAdditive
+	default:
+		res.Verdict, res.Bump, code = "identical", "none", exitIdentical
+	}
+	return res, code, nil
+}
+
+func writeText(w io.Writer, res result) {
+	_, _ = fmt.Fprintf(w, "verdict: %s (bump: %s)\n", res.Verdict, res.Bump)
+	section := func(title string, lines []string, mark string) {
+		if len(lines) == 0 {
+			return
+		}
+		_, _ = fmt.Fprintf(w, "\n%s (%d):\n", title, len(lines))
+		for _, l := range lines {
+			_, _ = fmt.Fprintf(w, "  %s %s\n", mark, l)
+		}
+	}
+	section("added constants", res.Added, "+")
+	section("removed constants — compile errors for consumers", res.Removed, "-")
+	section("changed constants — same name, other value", res.Changed, "~")
+	section("removed data facts", res.RemovedData, "-")
+	if res.Verdict == "additive" && len(res.Added) == 0 {
+		_, _ = fmt.Fprintln(w, "\nno constant changed; tables changed (new keys, defaults, relations)")
+	}
+}
+
+// load computes the constants script/gen declares from dir.
+func load(dir string) (constants, error) {
+	out := constants{}
+	add := func(typeName string, values []string) error {
+		list, err := vocab.Constants(typeName, values)
+		if err != nil {
+			return fmt.Errorf("%s: %w", dir, err)
+		}
+		for _, c := range list {
+			out[c.Name] = c.Value
+		}
+		return nil
+	}
 
 	var mqtt struct {
 		SupportedComponents []string `json:"supported_components"`
@@ -129,31 +201,123 @@ func load(dir string) (identities, error) {
 	if err := readJSON(filepath.Join(dir, "mqtt.json"), &mqtt); err != nil {
 		return nil, err
 	}
-	for _, p := range mqtt.SupportedComponents {
-		out["platform/"+p] = struct{}{}
+	if err := add(vocab.PlatformType, mqtt.SupportedComponents); err != nil {
+		return nil, err
 	}
 
 	enums := map[string][]string{}
 	if err := readJSON(filepath.Join(dir, "enums.json"), &enums); err != nil {
 		return nil, err
 	}
-	for vocabulary, values := range enums {
-		for _, v := range values {
-			out[vocabulary+"/"+v] = struct{}{}
+	for _, v := range vocab.List {
+		// A vocabulary missing here makes script/gen fail; for the diff it is
+		// simply a type whose constants are all gone.
+		if err := add(v.Name, enums[v.Key]); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
 }
 
-func diff(a, b identities) []string {
-	var out []string
-	for id := range a {
-		if _, ok := b[id]; !ok {
-			out = append(out, id)
+// removedFacts lists the data-only facts of oldDir that newDir no longer
+// holds, one line per fact, sorted. A vanished key is reported once, not with
+// everything under it.
+func removedFacts(oldDir, newDir string) ([]string, error) {
+	oldNames, err := catalogFiles(oldDir)
+	if err != nil {
+		return nil, err
+	}
+	newNames, err := catalogFiles(newDir)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, name := range oldNames {
+		if !slices.Contains(newNames, name) {
+			out = append(out, name+": file removed")
+			continue
 		}
+		var a, b any
+		if err := readJSON(filepath.Join(oldDir, name), &a); err != nil {
+			return nil, err
+		}
+		if err := readJSON(filepath.Join(newDir, name), &b); err != nil {
+			return nil, err
+		}
+		walkRemoved(name+":", a, b, &out)
 	}
 	sort.Strings(out)
-	return out
+	return out, nil
+}
+
+// walkRemoved appends to out every fact of a that b lacks. Facts are object
+// keys, members of scalar lists, and the value of a `required` flag; other
+// scalar values may change freely.
+func walkRemoved(path string, a, b any, out *[]string) {
+	switch av := a.(type) {
+	case map[string]any:
+		bv, ok := b.(map[string]any)
+		if !ok {
+			*out = append(*out, path+" object replaced")
+			return
+		}
+		for _, k := range sortedKeys(av) {
+			sub := path + "." + k
+			if strings.HasSuffix(path, ":") {
+				sub = path + " " + k
+			}
+			bChild, ok := bv[k]
+			if !ok {
+				*out = append(*out, sub+" removed")
+				continue
+			}
+			if k == "required" {
+				if ab, isBool := av[k].(bool); isBool && av[k] != bChild {
+					*out = append(*out, fmt.Sprintf("%s flipped %t -> %v", sub, ab, bChild))
+					continue
+				}
+			}
+			walkRemoved(sub, av[k], bChild, out)
+		}
+	case []any:
+		bv, ok := b.([]any)
+		if !ok {
+			*out = append(*out, path+" list replaced")
+			return
+		}
+		for i, e := range av {
+			switch e.(type) {
+			case map[string]any, []any:
+				if i >= len(bv) {
+					*out = append(*out, fmt.Sprintf("%s[%d] removed", path, i))
+					continue
+				}
+				walkRemoved(fmt.Sprintf("%s[%d]", path, i), e, bv[i], out)
+			default:
+				if !slices.Contains(bv, e) {
+					raw, _ := json.Marshal(e)
+					*out = append(*out, fmt.Sprintf("%s[] %s removed", path, raw))
+				}
+			}
+		}
+	default:
+		// A scalar may change (defaults, icons, precision); see the package
+		// comment. A scalar replaced by a container is still a scalar gone.
+		switch b.(type) {
+		case map[string]any, []any:
+			*out = append(*out, path+" value replaced")
+		default:
+		}
+	}
+}
+
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // treesDiffer reports whether any catalog file changed, ignoring snapshot.json:
@@ -209,10 +373,8 @@ func readJSON(path string, into any) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(raw, into)
-}
-
-func fatal(err error) {
-	fmt.Fprintln(os.Stderr, "hadiff:", err)
-	os.Exit(exitError)
+	if err := json.Unmarshal(raw, into); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
 }
