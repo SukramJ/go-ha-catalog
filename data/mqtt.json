@@ -17,6 +17,7 @@
     "bri_stat_t": "brightness_state_topic",
     "bri_tpl": "brightness_template",
     "bri_val_tpl": "brightness_value_template",
+    "cdevs": "child_devices",
     "cln_segmnts_cmd_t": "clean_segments_command_topic",
     "cln_segmnts_cmd_tpl": "clean_segments_command_template",
     "clr_temp_cmd_t": "color_temp_command_topic",
@@ -338,8 +339,24 @@
       "type": "str"
     }
   },
-  "child_device_discovery_schema": {},
+  "child_device_discovery_schema": {
+    "components": {
+      "default": null,
+      "required": true
+    },
+    "identifiers": {
+      "default": null,
+      "required": true,
+      "type": "list"
+    },
+    "name": {
+      "default": null,
+      "required": false,
+      "type": "str"
+    }
+  },
   "device_abbreviations": {
+    "cdev": "child_device",
     "cns": "connections",
     "cu": "configuration_url",
     "hw": "hw_version",
@@ -352,7 +369,12 @@
     "sn": "serial_number",
     "sw": "sw_version"
   },
-  "device_discovery_required_one_of": [],
+  "device_discovery_required_one_of": [
+    [
+      "child_devices",
+      "components"
+    ]
+  ],
   "device_discovery_schema": {
     "availability": {
       "default": null,
@@ -381,6 +403,11 @@
       "required": false,
       "type": "str"
     },
+    "child_devices": {
+      "default": null,
+      "required": false,
+      "type": "list"
+    },
     "command_topic": {
       "default": null,
       "required": false,
@@ -388,7 +415,7 @@
     },
     "components": {
       "default": null,
-      "required": true
+      "required": false
     },
     "device": {
       "default": null,
@@ -436,6 +463,10 @@
     ]
   ],
   "device_info_schema": {
+    "child_device": {
+      "default": null,
+      "required": false
+    },
     "configuration_url": {
       "default": null,
       "required": false,
