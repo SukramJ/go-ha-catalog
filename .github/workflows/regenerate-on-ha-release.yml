@@ -13,15 +13,19 @@ name: "Regenerate: on Home Assistant release"
 # release still gets a PR — without the committed stamp the daily poll would
 # re-extract the same release forever — it just produces no tag.
 #
-# Two jobs, because extracting means running Home Assistant's code and every
-# package its requirements.txt pulls from PyPI:
+# Three jobs, because extracting means running Home Assistant's code and every
+# package its requirements.txt pulls from PyPI, and stamping means running Go
+# and fetching modules:
 #
 #   extract  holds no secret and a read-only token, persists no credentials,
 #            uses no cache. It uploads data/*.json and nothing else.
-#   publish  runs on a fresh runner from main's own tree. It takes only the
-#            JSON files (by name, checked), regenerates the Go side with
-#            script/stamp.sh, tests, and commits exactly data/, gen_vocab.go and
-#            hacatalog.go with the App token of the `regen` environment.
+#   build    runs on a fresh runner from main's own tree, still without a
+#            secret. It takes only the tables of script/tables.txt, regenerates
+#            the Go side with script/stamp.sh, classifies, tests and uploads
+#            exactly data/, gen_vocab.go and hacatalog.go.
+#   push     holds the App key of the `regen` environment and runs nothing but
+#            git and gh: it takes those paths by name, commits, pushes the
+#            regen/ branch with the token in a one-off header and opens the PR.
 #
 # Tagging does not happen here. tag-on-regen-merge.yml tags a merged PR: the
 # merge is asynchronous, so a tag pushed from this workflow would point at a
@@ -157,34 +161,31 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  # Runs main's own Go over the extracted JSON: stamps, classifies, tests. No
+  # environment, no secret, a read-only token — the Go toolchain download and
+  # the gofumpt module fetch of stamp.sh run here, not next to the App key.
+  build:
     needs: extract
     if: needs.extract.outputs.skip == 'false'
     runs-on: ubuntu-latest
-    # The App key lives in this environment only; `extract` cannot read it.
-    environment: regen
     permissions:
       contents: read
+    outputs:
+      bump: ${{ steps.diff.outputs.bump }}
+      base: ${{ steps.base.outputs.sha }}
     steps:
-      # The App token rather than GITHUB_TOKEN: a branch pushed and a pull
-      # request opened with GITHUB_TOKEN do not trigger ci.yml or codeql.yml,
-      # so the required status checks would never report and auto-merge would
-      # wait forever.
-      - name: App token
-        id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.REGEN_APP_CLIENT_ID }}
-          private-key: ${{ secrets.REGEN_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
-
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          token: ${{ steps.app.outputs.token }}
-          fetch-depth: 0 # the regen branch may already exist from an earlier poll
+          persist-credentials: false
+
+      # push commits on exactly this tree: a main that moved in between would
+      # otherwise become the branch's base and the built hacatalog.go would
+      # silently revert whatever landed there.
+      - name: Record the base commit
+        id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -198,38 +199,30 @@ jobs:
           name: catalog-data
           path: ${{ runner.temp }}/catalog-data
 
-      # Only flat, regular *.json files with a plain name come in. A new table
-      # (a platform that did not exist before) is allowed, anything else is not.
+      # Exactly the tables named in script/tables.txt come in, as flat regular
+      # files, with a snapshot naming the pinned release and commit. The same
+      # script serves `make regenerate-container`. Adding a table means
+      # changing that list, extract.py and the tests together.
       - name: Take the tables into data/
         env:
           IN: ${{ runner.temp }}/catalog-data
-        run: |
-          set -euo pipefail
-          cp -r data "$RUNNER_TEMP/old-data"
-          BAD="$(find "$IN" -mindepth 1 \( ! -type f -o ! -regex '.*/[a-z0-9_]+\.json' -o -path "$IN/*/*" \) -print)"
-          [ -z "$BAD" ] || { echo "::error::unexpected artifact entries:"; echo "$BAD"; exit 1; }
-          [ -f "$IN/snapshot.json" ] || { echo "::error::snapshot.json missing"; exit 1; }
-          rm -f data/*.json
-          cp "$IN"/*.json data/
-
-      - name: Check the snapshot is the pinned release
-        env:
           UPSTREAM: ${{ needs.extract.outputs.upstream }}
           COMMIT: ${{ needs.extract.outputs.commit }}
         run: |
           set -euo pipefail
-          test "$(jq -r .version data/snapshot.json)" = "$UPSTREAM"
-          test "$(jq -r .commit data/snapshot.json)" = "$COMMIT"
+          cp -r data "$RUNNER_TEMP/old-data"
+          script/take-data.sh "$IN" "$UPSTREAM" "$COMMIT"
 
       - name: Generate and stamp
         run: script/stamp.sh
 
       # Only for the PR title and body. The verdict that decides the tag is
-      # recomputed after the merge, from what actually landed on main.
+      # recomputed after the merge, against the last release.
       - name: Classify the change
         id: diff
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/report"
           go build -o "$RUNNER_TEMP/hadiff" ./script/hadiff
           # hadiff exits non-zero to signal a verdict, so it must not abort the
           # step; the JSON is the contract, the exit code only a convenience.
@@ -237,14 +230,89 @@ jobs:
           "$RUNNER_TEMP/hadiff" -old "$RUNNER_TEMP/old-data" -new data -format json > "$RUNNER_TEMP/hadiff.json"
           set -e
           cat "$RUNNER_TEMP/hadiff.json"
-          BUMP="$(jq -er .bump "$RUNNER_TEMP/hadiff.json")"
-          echo "bump=$BUMP" >> "$GITHUB_OUTPUT"
-          "$RUNNER_TEMP/hadiff" -old "$RUNNER_TEMP/old-data" -new data > "$RUNNER_TEMP/hadiff.txt" || true
+          echo "bump=$(jq -er .bump "$RUNNER_TEMP/hadiff.json")" >> "$GITHUB_OUTPUT"
+          "$RUNNER_TEMP/hadiff" -old "$RUNNER_TEMP/old-data" -new data > "$RUNNER_TEMP/report/hadiff.txt" || true
 
       - name: Verify the regenerated catalog
         env:
           CGO_ENABLED: "1"
         run: go test -race -count=1 -timeout=120s ./...
+
+      - name: Upload the regenerated tree
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catalog-tree
+          path: |
+            data/*.json
+            gen_vocab.go
+            hacatalog.go
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: catalog-report
+          path: ${{ runner.temp }}/report/hadiff.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # The only job that sees the regeneration App's key. It runs no Go, no
+  # Python and no action besides the token, checkout and download ones: it
+  # takes the built files by name, commits them and opens the pull request.
+  push:
+    needs: [extract, build]
+    runs-on: ubuntu-latest
+    environment: regen
+    permissions:
+      contents: read
+    steps:
+      # The App token rather than GITHUB_TOKEN: a branch pushed and a pull
+      # request opened with GITHUB_TOKEN do not trigger ci.yml or codeql.yml,
+      # so the required status checks would never report and auto-merge would
+      # wait forever. The App has no right to create v* tags (ruleset).
+      - name: App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.REGEN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.REGEN_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Checkout the tree build ran on
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.base }}
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          fetch-depth: 0 # the regen branch may already exist from an earlier poll
+
+      - name: Download the regenerated tree
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: catalog-tree
+          path: ${{ runner.temp }}/tree
+
+      - name: Download the report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: catalog-report
+          path: ${{ runner.temp }}/report
+
+      - name: Take exactly the generated paths
+        env:
+          IN: ${{ runner.temp }}/tree
+        run: |
+          set -euo pipefail
+          BAD="$(find "$IN" -mindepth 1 ! -type f ! -type d -print)"
+          [ -z "$BAD" ] || { echo "::error::unexpected artifact entries:"; echo "$BAD"; exit 1; }
+          diff <(cd "$IN" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) \
+            <({ sed 's|^|data/|' script/tables.txt; echo gen_vocab.go; echo hacatalog.go; } | LC_ALL=C sort) || {
+            echo "::error::the artifact does not hold exactly the generated paths"; exit 1; }
+          rm -f data/*.json
+          while read -r f; do cp "$IN/data/$f" "data/$f"; done < script/tables.txt
+          cp "$IN/gen_vocab.go" "$IN/hacatalog.go" .
 
       # One pull request per regeneration, vocabulary-neutral or not. Whether
       # it also becomes a release is decided after the merge — see
@@ -254,24 +322,23 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           UPSTREAM: ${{ needs.extract.outputs.upstream }}
           COMMIT: ${{ needs.extract.outputs.commit }}
-          BUMP: ${{ steps.diff.outputs.bump }}
+          BUMP: ${{ needs.build.outputs.bump }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
-          # `git status --porcelain` also catches untracked files (a data file
-          # for a platform that did not exist before) — `git diff` would miss
-          # them.
+          # `git status --porcelain` also catches untracked files — `git diff`
+          # would miss them.
           if [ -z "$(git status --porcelain)" ]; then
             echo "nothing changed at all"
             exit 0
           fi
           # Exactly the generated paths, nothing else.
           OTHER="$(git status --porcelain --untracked-files=all | cut -c4- |
-            grep -vE '^(data/[a-z0-9_]+\.json|gen_vocab\.go|hacatalog\.go)$' || true)"
+            grep -vxF -f <(sed 's|^|data/|' script/tables.txt; echo gen_vocab.go; echo hacatalog.go) || true)"
           [ -z "$OTHER" ] || { echo "::error::regeneration touched other paths:"; echo "$OTHER"; exit 1; }
 
           case "$BUMP" in
-          major) SUBJECT="feat(catalog)!: Home Assistant ${UPSTREAM} (vocabulary removals)" ;;
+          major) SUBJECT="feat(catalog)!: Home Assistant ${UPSTREAM} (breaking catalog changes)" ;;
           none)  SUBJECT="chore(catalog): track Home Assistant ${UPSTREAM} (no vocabulary change)" ;;
           *)     SUBJECT="feat(catalog): Home Assistant ${UPSTREAM}" ;;
           esac
@@ -283,30 +350,30 @@ jobs:
           git add -A data gen_vocab.go hacatalog.go
           git commit -m "$SUBJECT"
 
+          # The token reaches git only for this one push, never .git/config.
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
           # The daily poll keeps resolving the same upstream tag until the
           # stamp is on main, so this branch can already exist from a run whose
           # PR is still open. Overwrite it instead of failing the job every day
           # until someone looks.
-          git push --force-with-lease -u origin "$BRANCH"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" \
+            push --force-with-lease -u origin "$BRANCH"
 
           {
             echo "Automated regeneration from Home Assistant \`${UPSTREAM}\` (core commit \`${COMMIT}\`)."
             echo
-            echo "hadiff verdict: \`${BUMP}\`"
+            echo "hadiff verdict against main: \`${BUMP}\`"
             echo
             echo '```'
-            cat "$RUNNER_TEMP/hadiff.txt"
+            cat "$RUNNER_TEMP/report/hadiff.txt"
             echo '```'
             echo
-            if [ "$BUMP" = "none" ]; then
-              echo "The vocabulary did not move, so no tag follows this merge — that is what"
-              echo "keeps Home Assistant's many vocabulary-neutral patch releases from"
-              echo "generating tag noise. The PR carries the snapshot stamp only, without"
-              echo "which the daily poll would re-extract \`${UPSTREAM}\` forever."
-            else
-              echo "\`tag-on-regen-merge.yml\` tags this once it lands on main and the owner"
-              echo "approves the \`release\` environment."
-            fi
+            echo "After the merge, \`tag-on-regen-merge.yml\` classifies everything since the"
+            echo "last release; if the vocabulary moved, the tag waits for the owner's"
+            echo "approval of the \`release\` environment. A vocabulary-neutral merge"
+            echo "carries the snapshot stamp only, without which the daily poll would"
+            echo "re-extract \`${UPSTREAM}\` forever."
           } > "$RUNNER_TEMP/pr-body.md"
 
           # Matched on state, not just on the branch: `gh pr view <branch>`
@@ -331,7 +398,7 @@ jobs:
   # A failing guard stops the pipeline until a human acts; this makes sure a
   # human hears of it (the 2026.11 stall went unnoticed for 24 days).
   report-failure:
-    needs: [extract, publish]
+    needs: [extract, build, push]
     if: failure() && github.repository_owner == 'SukramJ'
     runs-on: ubuntu-latest
     permissions:

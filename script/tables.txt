@@ -1,0 +1,9 @@
+device_classes.json
+enums.json
+features.json
+icons.json
+mqtt.json
+relations.json
+sensor.json
+snapshot.json
+units.json

@@ -46,7 +46,7 @@ jobs:
         if: matrix.language == 'go'
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false # untrusted regeneration code runs on main; nothing it could seed is restored
       - name: Initialize CodeQL
         uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:

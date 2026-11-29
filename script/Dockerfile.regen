@@ -1,0 +1,12 @@
+# The untrusted half of a local regeneration (make regenerate-container):
+# Python and git only. No repository content is baked in; core, the venv and
+# the extractor are mounted read-only at run time, and the output directory is
+# the only writable mount. The digest is pinned; Dependabot's docker
+# ecosystem keeps it current.
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+
+# extract.py stamps `git describe` / `git rev-parse` of the core checkout;
+# a few of core's requirements (pymicro-vad, pyspeex-noise) build from source.
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends git build-essential \
+	&& rm -rf /var/lib/apt/lists/*

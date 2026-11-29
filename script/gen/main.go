@@ -15,10 +15,12 @@
 //
 // Which values become constants, and their names, is defined once in
 // script/internal/vocab, which script/hadiff reads too. A vocabulary missing
-// from enums.json, or two values that map to one identifier, fail the run:
-// either would change the generated API without the diff noticing.
+// from enums.json, one in enums.json that vocab does not list, or two values
+// that map to one identifier, fail the run: each would change the generated
+// API, or leave a vocabulary without one, without the diff noticing.
 //
-// Run it through `make regenerate`, after script/extract.py.
+// script/stamp.sh runs it after script/extract.py; `make generate` runs it
+// alone over the committed data/.
 package main
 
 import (
@@ -31,6 +33,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"sukramj.dev/go-ha-catalog/script/internal/vocab"
@@ -65,13 +68,15 @@ type snapshot struct {
 	Ref     string `json:"ref"`
 }
 
-// The shapes a snapshot stamp may take: Home Assistant's CalVer (with a beta
-// or dev suffix for a checkout between releases) and what `git describe
-// --tags` prints for it ("2026.10.4", "2026.10.4-3-gabc1234", "-dirty"). The
-// same patterns are pinned for the stamped constants in hacatalog_test.go.
+// The shapes a snapshot stamp may take: a stable Home Assistant CalVer (the
+// pipeline skips betas) and what `git describe --tags` prints for it
+// ("2026.10.4", "2026.10.4-3-gabc1234", "-dirty"), at most 64 characters. They
+// are the strict pair script/extract.py writes the stamp with and
+// script/stamp.sh checks it against; hacatalog_test.go pins the same pair for
+// the stamped constants.
 var (
-	versionPattern = regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+((b|rc)\d+|\.dev\d+)?$`)
-	refPattern     = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$`)
+	versionPattern = regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+$`)
+	refPattern     = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
 )
 
 // check rejects a stamp outside those shapes. An empty ref is allowed: the
@@ -143,16 +148,16 @@ package hacatalog
 		return nil, err
 	}
 	writeType(&b, vocab.PlatformType, vocab.PlatformDoc, consts)
-	fmt.Fprintf(&b, "// Platforms lists every MQTT-capable platform, in Home Assistant's own order.\nvar Platforms = []Platform{\n")
+	fmt.Fprintf(&b, "// Platforms lists every MQTT-capable platform, in Home Assistant's own order.\n// Each call returns a new slice: the caller may modify it.\nfunc Platforms() []Platform {\n\treturn []Platform{\n")
 	listed := map[string]bool{}
 	for _, v := range platforms {
 		if listed[v] {
 			continue
 		}
 		listed[v] = true
-		fmt.Fprintf(&b, "\t%s,\n", vocab.ConstName(vocab.PlatformType, v))
+		fmt.Fprintf(&b, "\t\t%s,\n", vocab.ConstName(vocab.PlatformType, v))
 	}
-	fmt.Fprintf(&b, "}\n\n")
+	fmt.Fprintf(&b, "\t}\n}\n\n")
 
 	var missing []string
 	for _, v := range vocab.List {
@@ -169,6 +174,16 @@ package hacatalog
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("enums.json has no %s; the generated types would vanish", strings.Join(missing, ", "))
+	}
+	var unknown []string
+	for key := range enums {
+		if !slices.ContainsFunc(vocab.List, func(v vocab.Vocab) bool { return v.Key == key }) {
+			unknown = append(unknown, key)
+		}
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		return nil, fmt.Errorf("enums.json has %s, which script/internal/vocab does not list; add a vocab.List entry or the values ship without a Go type", strings.Join(unknown, ", "))
 	}
 	return b.Bytes(), nil
 }

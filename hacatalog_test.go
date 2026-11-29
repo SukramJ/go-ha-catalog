@@ -6,28 +6,38 @@ package hacatalog
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
+
+// tableNames reads script/tables.txt, the one list of catalog files that
+// script/extract.py writes and the regeneration workflow accepts: adding a
+// table means changing that list, and this test follows it.
+func tableNames(t *testing.T) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("script", "tables.txt"))
+	if err != nil {
+		t.Fatalf("read the table list: %v", err)
+	}
+	names := strings.Fields(string(raw))
+	if len(names) == 0 {
+		t.Fatal("script/tables.txt lists no table")
+	}
+	return names
+}
 
 // TestSnapshotCarriesEveryTable pins the artifact set. A missing file means the
 // extractor silently skipped a stage — the failure mode this catalog exists to
 // prevent, since a consumer would then validate against an empty table and
 // accept anything.
 func TestSnapshotCarriesEveryTable(t *testing.T) {
-	for _, name := range []string{
-		"device_classes.json",
-		"sensor.json",
-		"icons.json",
-		"enums.json",
-		"features.json",
-		"units.json",
-		"relations.json",
-		"mqtt.json",
-		"snapshot.json",
-	} {
+	for _, name := range tableNames(t) {
 		raw, err := ReadFile(name)
 		if err != nil {
 			t.Errorf("ReadFile(%q): %v", name, err)
@@ -40,15 +50,21 @@ func TestSnapshotCarriesEveryTable(t *testing.T) {
 }
 
 // TestReadDirAndFSShowTheSameFiles pins the two listing accessors against
-// ReadFile: ReadDir names exactly the files of data/, and FS serves them under
-// "data/" with the same bytes.
+// ReadFile: ReadDir names exactly the files of script/tables.txt, and FS serves
+// them under "data/" with the same bytes.
 func TestReadDirAndFSShowTheSameFiles(t *testing.T) {
 	entries, err := ReadDir()
 	if err != nil {
 		t.Fatalf("ReadDir: %v", err)
 	}
-	if len(entries) != 9 {
-		t.Errorf("ReadDir lists %d entries, want the 9 catalog files", len(entries))
+	listed := make([]string, 0, len(entries))
+	for _, e := range entries {
+		listed = append(listed, e.Name())
+	}
+	want := tableNames(t)
+	slices.Sort(want)
+	if !slices.Equal(listed, want) {
+		t.Errorf("ReadDir lists %q, want exactly script/tables.txt %q", listed, want)
 	}
 	for _, e := range entries {
 		want, err := ReadFile(e.Name())
@@ -63,34 +79,31 @@ func TestReadDirAndFSShowTheSameFiles(t *testing.T) {
 	}
 }
 
-// TestEveryTableDecodes proves each accessor's Go types actually match the
-// extracted JSON — a mismatch would otherwise surface as a zero-valued table in
-// a consumer rather than as an error here.
-func TestEveryTableDecodes(t *testing.T) {
-	if _, err := LoadMQTT(); err != nil {
-		t.Fatalf("LoadMQTT: %v", err)
+// TestEveryTableDecodesWithoutLoss decodes each table into its accessor's type
+// with unknown fields refused: encoding/json drops a field the Go type lacks,
+// so a new upstream field would otherwise vanish from every Load* result while
+// staying reachable only through ReadFile.
+func TestEveryTableDecodesWithoutLoss(t *testing.T) {
+	strict := func(name string, into any) {
+		t.Helper()
+		raw, err := ReadFile(name)
+		if err != nil {
+			t.Fatalf("ReadFile(%q): %v", name, err)
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(into); err != nil {
+			t.Errorf("%s does not fit its Go type: %v", name, err)
+		}
 	}
-	if _, err := LoadRelations(); err != nil {
-		t.Fatalf("LoadRelations: %v", err)
-	}
-	if _, err := LoadUnits(); err != nil {
-		t.Fatalf("LoadUnits: %v", err)
-	}
-	if _, err := LoadSensor(); err != nil {
-		t.Fatalf("LoadSensor: %v", err)
-	}
-	if _, err := LoadDeviceClasses(); err != nil {
-		t.Fatalf("LoadDeviceClasses: %v", err)
-	}
-	if _, err := LoadIcons(); err != nil {
-		t.Fatalf("LoadIcons: %v", err)
-	}
-	if _, err := LoadFeatures(); err != nil {
-		t.Fatalf("LoadFeatures: %v", err)
-	}
-	if _, err := LoadEnums(); err != nil {
-		t.Fatalf("LoadEnums: %v", err)
-	}
+	strict("mqtt.json", new(MQTT))
+	strict("relations.json", new(Relations))
+	strict("units.json", new(Units))
+	strict("sensor.json", new(Sensor))
+	strict("device_classes.json", new(map[string][]string))
+	strict("icons.json", new(map[string]map[string]Icon))
+	strict("features.json", new(map[string]map[string]int))
+	strict("enums.json", new(map[string][]string))
 }
 
 // TestEveryPlatformHasASchema is the completeness check that matters: a
@@ -115,7 +128,14 @@ func TestEveryPlatformHasASchema(t *testing.T) {
 			// A platform with a handful of keys is a red flag: `light` and
 			// `infrared` both carry a meta-schema that only validates the
 			// discriminator, and reading that instead of the sub-schemas is a
-			// silent extraction bug.
+			// silent extraction bug. device_automation (4 keys) and tag (6)
+			// are small by nature — the two supported components outside
+			// core's ENTITY_PLATFORMS (2026.10.4:components/mqtt/const.py:388-419)
+			// — and one upstream key removal there would trip this alarm for
+			// the wrong reason.
+			if component == "device_automation" || component == "tag" {
+				continue
+			}
 			if len(schema.Keys) < 4 {
 				t.Errorf("platform %q has only %d keys — meta-schema read instead of the real one?",
 					component, len(schema.Keys))
@@ -137,7 +157,11 @@ func TestEveryPlatformHasASchema(t *testing.T) {
 
 // TestDispatchingPlatforms pins the two platforms that select a sub-schema
 // instead of validating directly. They are the extractor's sharpest edge: read
-// in the wrong order they yield one key each and look plausible.
+// in the wrong order they yield one key each and look plausible. Both dispatch
+// on `schema` (infrared: 2026.10.4:components/mqtt/infrared.py:76-86). Every
+// dispatching platform must also agree with itself: the discriminator is a key
+// of every variant, required or defaulting to a variant's name, and admits
+// every variant's name where it carries a whitelist.
 func TestDispatchingPlatforms(t *testing.T) {
 	mqtt, err := LoadMQTT()
 	if err != nil {
@@ -149,7 +173,7 @@ func TestDispatchingPlatforms(t *testing.T) {
 		variants      []string
 	}{
 		{"light", "schema", []string{"basic", "json", "template"}},
-		{"infrared", "device_class", []string{"emitter", "receiver"}},
+		{"infrared", "schema", []string{"emitter", "receiver"}},
 	} {
 		schema, ok := mqtt.Platforms[tc.platform]
 		if !ok {
@@ -165,32 +189,165 @@ func TestDispatchingPlatforms(t *testing.T) {
 			}
 		}
 	}
+
+	for name, schema := range mqtt.Platforms {
+		for vn, variant := range schema.Variants {
+			key, ok := variant.Keys[schema.Discriminator]
+			if !ok {
+				t.Errorf("%s/%s has no key %q, its platform's discriminator", name, vn, schema.Discriminator)
+				continue
+			}
+			if _, isVariant := schema.Variants[fmt.Sprint(key.Default)]; !key.Required && !isVariant {
+				t.Errorf("%s/%s: discriminator %q is optional with default %v, not a variant", name, vn, schema.Discriminator, key.Default)
+			}
+			if key.Allowed != nil && !slices.Contains(key.Allowed, vn) {
+				t.Errorf("%s/%s: discriminator %q does not admit %q (allowed %q)", name, vn, schema.Discriminator, vn, key.Allowed)
+			}
+		}
+	}
 }
 
 // TestDeviceBundleSchema pins the device-based discovery contract — the only
-// discovery shape this ecosystem publishes. `origin` being required is what
-// distinguishes it from the per-entity form, where origin is optional.
+// discovery shape this ecosystem publishes — as a rule, not as flags, so it
+// holds on both sides of Home Assistant 2026.11, where `components` turned
+// optional beside `child_devices` and "at least one of them" became a
+// validator (2026.11.3:components/mqtt/schemas.py:300, :303, :319-328).
 func TestDeviceBundleSchema(t *testing.T) {
 	mqtt, err := LoadMQTT()
 	if err != nil {
 		t.Fatalf("LoadMQTT: %v", err)
 	}
-	for _, key := range []string{"device", "components", "origin"} {
-		entry, ok := mqtt.DeviceDiscoverySchema[key]
-		if !ok {
-			t.Errorf("device bundle schema missing %q", key)
-			continue
-		}
-		if !entry.Required {
-			t.Errorf("device bundle key %q is optional — want required", key)
+	bundle := mqtt.DeviceDiscoverySchema
+	// `origin` being required is what distinguishes the bundle from the
+	// per-entity form, where origin is optional.
+	for _, key := range []string{"device", "origin"} {
+		if entry, ok := bundle[key]; !ok || !entry.Required {
+			t.Errorf("device bundle key %q: present %t, want required", key, ok)
 		}
 	}
-	if _, ok := mqtt.DeviceInfoSchema["identifiers"]; !ok {
-		t.Error("device info schema missing identifiers")
+
+	// A bundle without components must stay invalid: either the key is
+	// Required, or a one-of group names it.
+	if !bundle["components"].Required {
+		named := false
+		for _, group := range mqtt.DeviceDiscoveryRequiredOneOf {
+			if slices.Contains(group, "components") {
+				named = true
+			}
+		}
+		if !named {
+			t.Error("components is optional and no DeviceDiscoveryRequiredOneOf group names it — a bundle without components would pass")
+		}
+	}
+
+	// Every member of every group is a key of its schema and not Required on
+	// its own; anything else is a stale declaration.
+	groups := func(name string, list [][]string, schemas ...map[string]SchemaKey) {
+		for _, group := range list {
+			if len(group) < 2 {
+				t.Errorf("%s: group %q has fewer than two keys", name, group)
+			}
+			for _, key := range group {
+				for _, schema := range schemas {
+					entry, ok := schema[key]
+					if !ok {
+						t.Errorf("%s: %q is not a key of its schema", name, key)
+					} else if entry.Required {
+						t.Errorf("%s: %q is Required, so the group says nothing", name, key)
+					}
+				}
+			}
+		}
+	}
+	groups("device_discovery_required_one_of", mqtt.DeviceDiscoveryRequiredOneOf, bundle)
+	groups("device_info_required_one_of", mqtt.DeviceInfoRequiredOneOf, mqtt.DeviceInfoSchema, mqtt.BundleDeviceInfoSchema)
+
+	if len(mqtt.EntityPlatforms) == 0 {
+		t.Error("EntityPlatforms is empty")
+	}
+	for _, p := range mqtt.EntityPlatforms {
+		if !slices.Contains(mqtt.SupportedComponents, p) {
+			t.Errorf("entity platform %q is not a supported component", p)
+		}
+	}
+
+	if len(mqtt.BundleDeviceInfoSchema) == 0 {
+		t.Error("BundleDeviceInfoSchema is empty")
+	}
+	if _, perEntity := mqtt.DeviceInfoSchema["child_device"]; perEntity {
+		if _, inBundle := mqtt.BundleDeviceInfoSchema["child_device"]; inBundle {
+			t.Error("the bundle's device block accepts child_device; Home Assistant's does not")
+		}
+	}
+	for _, schema := range []map[string]SchemaKey{mqtt.DeviceInfoSchema, mqtt.BundleDeviceInfoSchema} {
+		if _, ok := schema["identifiers"]; !ok {
+			t.Error("a device info schema is missing identifiers")
+		}
 	}
 	if _, ok := mqtt.OriginInfoSchema["name"]; !ok {
 		t.Error("origin info schema missing name")
 	}
+}
+
+// TestExclusiveAndInclusiveGroups pins the declarative constraints besides
+// Required that core's MQTT schemas carry at 2026.10.4 — Exclusive
+// availability (components/mqtt/schemas.py:81-83, :99) and image_topic
+// (image.py:67-68), Inclusive preset_modes (fan.py:144-149, climate.py:309-314)
+// and available_modes (humidifier.py:123-128) — and that every group named
+// anywhere has at least two members in its schema, since a group of one
+// constrains nothing and means a member was lost.
+func TestExclusiveAndInclusiveGroups(t *testing.T) {
+	mqtt, err := LoadMQTT()
+	if err != nil {
+		t.Fatalf("LoadMQTT: %v", err)
+	}
+	for _, tc := range []struct {
+		platform, group string
+		exclusive       bool
+		keys            []string
+	}{
+		{"switch", "availability", true, []string{"availability", "availability_topic"}},
+		{"image", "image_topic", true, []string{"image_topic", "url_topic"}},
+		{"fan", "preset_modes", false, []string{"preset_mode_command_topic", "preset_modes"}},
+		{"climate", "preset_modes", false, []string{"preset_mode_command_topic", "preset_modes"}},
+		{"humidifier", "available_modes", false, []string{"mode_command_topic", "modes"}},
+	} {
+		for _, key := range tc.keys {
+			entry := mqtt.Platforms[tc.platform].Keys[key]
+			got := entry.Inclusive
+			if tc.exclusive {
+				got = entry.Exclusive
+			}
+			if got != tc.group {
+				t.Errorf("%s.%s: group = %q, want %q (exclusive %t)", tc.platform, key, got, tc.group, tc.exclusive)
+			}
+		}
+	}
+
+	check := func(where string, keys map[string]SchemaKey) {
+		members := map[string]int{}
+		for _, k := range keys {
+			if k.Exclusive != "" {
+				members["exclusive "+k.Exclusive]++
+			}
+			if k.Inclusive != "" {
+				members["inclusive "+k.Inclusive]++
+			}
+		}
+		for group, n := range members {
+			if n < 2 {
+				t.Errorf("%s: %s has %d member", where, group, n)
+			}
+		}
+	}
+	for name, p := range mqtt.Platforms {
+		check(name, p.Keys)
+		for vn, v := range p.Variants {
+			check(name+"/"+vn, v.Keys)
+		}
+	}
+	check("device_discovery_schema", mqtt.DeviceDiscoverySchema)
+	check("entity_common_schema", mqtt.EntityCommonSchema)
 }
 
 // TestAbbreviationsAreInvertible guards the abbreviation tables: two short keys
@@ -242,9 +399,11 @@ func TestEnergyAdmitsTotalStateClasses(t *testing.T) {
 	}
 }
 
-// TestAmbiguousUnitsCarryTheMicroSign pins the trap that costs a whole config:
-// Home Assistant rewrites the legacy micro sign U+00B5 to U+03BC, and a payload
-// that disagrees is discarded with no error anywhere.
+// TestAmbiguousUnitsCarryTheMicroSign pins the rewrite consumers must mirror:
+// Home Assistant's MQTT sensor rewrites the legacy micro sign U+00B5 to U+03BC
+// before validating the unit (2026.10.4:components/mqtt/sensor.py:141-143), so
+// a payload with the legacy sign is accepted but stored under another spelling
+// than the one sent.
 func TestAmbiguousUnitsCarryTheMicroSign(t *testing.T) {
 	rel, err := LoadRelations()
 	if err != nil {
@@ -286,11 +445,11 @@ func TestGeneratedPlatformsMatchTheTable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadMQTT: %v", err)
 	}
-	if len(Platforms) != len(mqtt.SupportedComponents) {
+	if len(Platforms()) != len(mqtt.SupportedComponents) {
 		t.Fatalf("generated Platforms has %d entries, table has %d — run `make regenerate`",
-			len(Platforms), len(mqtt.SupportedComponents))
+			len(Platforms()), len(mqtt.SupportedComponents))
 	}
-	for _, p := range Platforms {
+	for _, p := range Platforms() {
 		if !p.Valid() {
 			t.Errorf("generated Platform %q fails its own Valid()", p)
 		}
@@ -329,7 +488,7 @@ func TestGeneratedVocabulariesMatchEnums(t *testing.T) {
 	}
 }
 
-// TestSnapshotConstantsMatchTheData guards the sed-stamping in regenerate.sh.
+// TestSnapshotConstantsMatchTheData guards the sed-stamping in script/stamp.sh.
 // The constants and data/snapshot.json are written by two different steps, and
 // nothing but this test notices when one of them is skipped.
 func TestSnapshotConstantsMatchTheData(t *testing.T) {
@@ -364,8 +523,8 @@ func TestSnapshotConstantsMatchTheData(t *testing.T) {
 // Home Assistant's CalVer and a `git describe --tags` of it. The patterns are
 // script/gen's (snapshot.check), which refuses any other stamp.
 func TestSnapshotStampsAreWellFormed(t *testing.T) {
-	version := regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+((b|rc)\d+|\.dev\d+)?$`)
-	ref := regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$`)
+	version := regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+$`)
+	ref := regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
 	if !version.MatchString(SnapshotVersion) {
 		t.Errorf("SnapshotVersion = %q, not a Home Assistant CalVer", SnapshotVersion)
 	}
@@ -392,7 +551,7 @@ func TestIconsCoverTheCommonDomains(t *testing.T) {
 // TestSchemaKeyTypesAreUsable pins the field a consumer generates typed structs
 // from. Two properties matter more than breadth: the type must be one of the
 // five names a generator can switch on, and it must be per-platform — `max` is
-// a float on `number` and an integer on `cover`, and a table that flattened
+// a float on `number` and an integer on `text`, and a table that flattened
 // them would hand every consumer the wrong type on one of the two.
 func TestSchemaKeyTypesAreUsable(t *testing.T) {
 	mqtt, err := LoadMQTT()
@@ -403,7 +562,8 @@ func TestSchemaKeyTypesAreUsable(t *testing.T) {
 
 	typed := 0
 	for platform, schema := range mqtt.Platforms {
-		all := []map[string]SchemaKey{schema.Keys}
+		all := make([]map[string]SchemaKey, 0, 1+len(schema.Variants))
+		all = append(all, schema.Keys)
 		for _, v := range schema.Variants {
 			all = append(all, v.Keys)
 		}
@@ -437,6 +597,72 @@ func TestSchemaKeyTypesAreUsable(t *testing.T) {
 		got := mqtt.Platforms[tc.platform].Keys[tc.key].Type
 		if got != tc.want {
 			t.Errorf("%s.%s: type = %q, want %q", tc.platform, tc.key, got, tc.want)
+		}
+	}
+}
+
+// TestUnitEnumsAreUnitOfClasses guards trap 2 of CLAUDE.md where it actually
+// bites: the extractor keeps only module globals named UnitOf*, which is what
+// keeps the _DEPRECATED_* placeholder constants out of the catalog. Any other
+// name in units.enums means that filter stopped holding.
+func TestUnitEnumsAreUnitOfClasses(t *testing.T) {
+	units, err := LoadUnits()
+	if err != nil {
+		t.Fatalf("LoadUnits: %v", err)
+	}
+	if len(units.Enums) < 20 {
+		t.Errorf("only %d unit enums — the UnitOf* walk lost its classes", len(units.Enums))
+	}
+	for name := range units.Enums {
+		if !strings.HasPrefix(name, "UnitOf") {
+			t.Errorf("units.enums has %q, not a UnitOf* class", name)
+		}
+	}
+}
+
+// TestNoUnitIsAUnit guards CR-P1-data-51: Home Assistant's "no unit" (None)
+// survives the extraction as "" — number aqi and ph admit only it, power_factor
+// it and % (2026.10.4:components/number/const.py:539, :594, :599), and the
+// unitless converter lists it (util/unit_conversion.py:951-956).
+func TestNoUnitIsAUnit(t *testing.T) {
+	rel, err := LoadRelations()
+	if err != nil {
+		t.Fatalf("LoadRelations: %v", err)
+	}
+	for dc, want := range map[string][]string{"aqi": {""}, "ph": {""}} {
+		if got := rel.NumberDeviceClassUnits[dc]; !slices.Equal(got, want) {
+			t.Errorf("number %s units = %q, want %q", dc, got, want)
+		}
+	}
+	if got := rel.NumberDeviceClassUnits["power_factor"]; !slices.Contains(got, "") || !slices.Contains(got, "%") {
+		t.Errorf("number power_factor units = %q, want both \"\" and %%", got)
+	}
+	units, err := LoadUnits()
+	if err != nil {
+		t.Fatalf("LoadUnits: %v", err)
+	}
+	if got := units.Converters["unitless"]; !slices.Contains(got, "") {
+		t.Errorf("unitless converter = %q, want it to list \"\" (no unit)", got)
+	}
+}
+
+// TestListWhitelistsAreExtracted guards CR-P1-data-56: a list validator
+// [In(...)] yields its whitelist (light json supported_color_modes,
+// schema_json.py:121-125; vacuum supported_features, vacuum.py:185;
+// alarm_control_panel supported_features, alarm_control_panel.py:75).
+func TestListWhitelistsAreExtracted(t *testing.T) {
+	mqtt, err := LoadMQTT()
+	if err != nil {
+		t.Fatalf("LoadMQTT: %v", err)
+	}
+	cases := map[string]SchemaKey{
+		"light json supported_color_modes":       mqtt.Platforms["light"].Variants["json"].Keys["supported_color_modes"],
+		"vacuum supported_features":              mqtt.Platforms["vacuum"].Keys["supported_features"],
+		"alarm_control_panel supported_features": mqtt.Platforms["alarm_control_panel"].Keys["supported_features"],
+	}
+	for name, key := range cases {
+		if len(key.Allowed) == 0 {
+			t.Errorf("%s: no Allowed whitelist", name)
 		}
 	}
 }

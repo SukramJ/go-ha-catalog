@@ -94,6 +94,34 @@ def _sorted_strs(values: Any) -> list[str]:
     return sorted(out)
 
 
+def _unit_strs(values: Any) -> list[str]:
+    """A unit set as sorted strings, with Home Assistant's "no unit" (None) as "".
+
+    Unlike _sorted_strs, None is a value here: `{%, None}` admits a unitless
+    entity, `{None}` admits only that, and dropping it would turn both into
+    something else. "" is how sensor.json (Stage 0, null) decodes in Go too.
+    """
+    out: set[str] = set()
+    for v in values:
+        if v is None:
+            out.add("")
+        else:
+            out.add(v.value if isinstance(v, enum.Enum) else str(v))
+    return sorted(out)
+
+
+def _require(module: Any, name: str, key: str | None = None) -> Any:
+    """A module symbol the catalog depends on; a missing one is a failure.
+
+    getattr with a default hid renames: the table came out empty and the next
+    release removed it. Returns None after recording the failure.
+    """
+    obj = getattr(module, name, None)
+    if obj is None:
+        _fail(key or name, f"{module.__name__}.{name} is gone")
+    return obj
+
+
 def _key_name(marker: Any) -> str:
     return str(marker)
 
@@ -126,7 +154,13 @@ def _marker_default(marker: Any) -> Any:
 
 
 def _allowed_values(validator: Any) -> list[str] | None:
-    """Extract the value whitelist of a `vol.In(...)`, if the validator is one."""
+    """Extract the value whitelist of a `vol.In(...)`, if the validator is one.
+
+    A one-element list validator `[In(...)]` (a list whose every member must be
+    in the set, e.g. `supported_color_modes`) yields the set as well.
+    """
+    if isinstance(validator, list) and len(validator) == 1:
+        return _allowed_values(validator[0])
     container = getattr(validator, "container", None)
     if container is None and hasattr(validator, "validators"):
         for sub in validator.validators:
@@ -206,6 +240,13 @@ def _value_type(validator: Any, depth: int = 0) -> str | None:
     return None
 
 
+# Marker class name -> (JSON field, attribute holding the group name).
+GROUP_MARKERS: dict[str, tuple[tuple[str, str], ...]] = {
+    "Exclusive": (("exclusive", "group_of_exclusion"),),
+    "Inclusive": (("inclusive", "group_of_inclusion"),),
+}
+
+
 def collect_schema(schema: Any, out: dict[str, dict[str, Any]]) -> None:
     """Walk a (probatio) schema recursively, collecting its top-level keys.
 
@@ -217,10 +258,21 @@ def collect_schema(schema: Any, out: dict[str, dict[str, Any]]) -> None:
         if isinstance(inner, dict):
             for marker, validator in inner.items():
                 name = _key_name(marker)
+                kind = type(marker).__name__
                 entry = {
-                    "required": type(marker).__name__ == "Required",
+                    "required": kind == "Required",
                     "default": _marker_default(marker),
                 }
+                # Exclusive: at most one key of the group; Inclusive: all keys
+                # of the group or none. Declarative markers like Required, so
+                # they are data (not the validate_* control flow CLAUDE.md
+                # leaves to go-hamqtt).
+                for group_kind, attr in GROUP_MARKERS.get(kind, ()):
+                    group = getattr(marker, attr, None)
+                    if not isinstance(group, str) or not group:
+                        _fail(f"{kind} marker", f"{name!r} has no {attr}")
+                        continue
+                    entry[group_kind] = group
                 allowed = _allowed_values(validator)
                 if allowed:
                     entry["allowed"] = allowed
@@ -252,7 +304,8 @@ def stage0(core: Path) -> dict[str, Any]:
     for path in sorted(components.glob("*/icons.json")):
         try:
             payload = json.loads(path.read_text())
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as err:
+            _fail(f"icons {path.parent.name}", f"unparsable icons.json: {err}")
             continue
         component = payload.get("entity_component")
         if component:
@@ -367,6 +420,8 @@ def extract_units() -> dict[str, Any]:
         obj = getattr(const, name)
         if inspect.isclass(obj) and issubclass(obj, enum.Enum):
             units[name] = _enum_values(obj)
+    if not units:
+        _fail("units", "homeassistant.const has no UnitOf* enums")
 
     converters: dict[str, Any] = {}
     try:
@@ -379,7 +434,7 @@ def extract_units() -> dict[str, Any]:
             unit_class = getattr(obj, "UNIT_CLASS", None)
             valid = getattr(obj, "VALID_UNITS", None)
             if unit_class and valid:
-                converters[unit_class] = _sorted_strs(valid)
+                converters[unit_class] = _unit_strs(valid)
     except Exception as err:  # noqa: BLE001
         _fail("unit converters", f"unavailable: {err}")
 
@@ -390,33 +445,36 @@ def extract_relations() -> dict[str, Any]:
     out: dict[str, Any] = {}
     sensor_const = _import("homeassistant.components.sensor.const")
 
-    dcsc = getattr(sensor_const, "DEVICE_CLASS_STATE_CLASSES", {})
+    dcsc = _require(sensor_const, "DEVICE_CLASS_STATE_CLASSES") or {}
     out["sensor_device_class_state_classes"] = {
         k.value: _sorted_strs(v) for k, v in dcsc.items()
     }
 
-    precision = getattr(sensor_const, "UNITS_PRECISION", {})
+    precision = _require(sensor_const, "UNITS_PRECISION") or {}
     out["sensor_units_precision"] = {
         k.value: {"unit": (u.value if isinstance(u, enum.Enum) else u), "precision": p}
         for k, (u, p) in precision.items()
     }
-    out["sensor_default_precision_limit"] = getattr(sensor_const, "DEFAULT_PRECISION_LIMIT", None)
+    out["sensor_default_precision_limit"] = _require(sensor_const, "DEFAULT_PRECISION_LIMIT")
 
     # AMBIGUOUS_UNITS is how Home Assistant reconciles the two Unicode spellings
-    # of a micro prefix. sensor/__init__.py's
-    # _native_unit_of_measurement_compat looks the unit up with
-    # `AMBIGUOUS_UNITS.get(unit, unit)`, so the legacy U+00B5 spelling is
-    # accepted and rewritten to U+03BC rather than rejected. A bridge should
+    # of a micro prefix. MQTT's sensor config validation rewrites the unit with
+    # `AMBIGUOUS_UNITS.get(unit, unit)` before it checks it against the device
+    # class (2026.10.4:components/mqtt/sensor.py:141-143, :148-155), so the
+    # legacy U+00B5 spelling is accepted and rewritten to U+03BC rather than
+    # rejected. A bridge should
     # publish the canonical spelling — it is what Home Assistant stores — but
     # the old one works, so a consumer reading this table must report a
     # mismatch as an advisory, not as a reason to withhold the entity.
-    out["ambiguous_units"] = dict(getattr(sensor_const, "AMBIGUOUS_UNITS", {}))
+    out["ambiguous_units"] = dict(_require(sensor_const, "AMBIGUOUS_UNITS") or {})
 
     try:
         number_const = _import("homeassistant.components.number.const")
+        # "" is "no unit" (Home Assistant's None): aqi and ph admit only that,
+        # power_factor also "%".
         out["number_device_class_units"] = {
-            k.value: _sorted_strs(v)
-            for k, v in getattr(number_const, "DEVICE_CLASS_UNITS", {}).items()
+            k.value: _unit_strs(v)
+            for k, v in (_require(number_const, "DEVICE_CLASS_UNITS") or {}).items()
         }
     except Exception as err:  # noqa: BLE001
         _fail("number DEVICE_CLASS_UNITS", f"unavailable: {err}")
@@ -429,19 +487,25 @@ def _platform_variants(component: str, module: Any) -> tuple[dict[str, Any], str
 
     ``light`` picks one of three schemas from the payload's ``schema:`` key, and
     its sub-schemas live in sibling modules rather than on the package.
-    ``infrared`` picks by ``device_class`` through a plain dict.
+    ``infrared`` picks one of a plain dict's schemas, also by ``schema:``
+    (``DISCOVERY_SCHEMA_MAPPING[config[CONF_SCHEMA]]`` at 2026.10,
+    ``TaggedUnion(CONF_SCHEMA, …)`` from 2026.11). The discriminator is not
+    taken on trust: every variant must require it, else the extraction fails.
     """
     variants: dict[str, Any] = {}
 
     mapping = getattr(module, "DISCOVERY_SCHEMA_MAPPING", None)
     if isinstance(mapping, dict) and mapping:
+        discriminator = _require(_import("homeassistant.components.mqtt.const"), "CONF_SCHEMA")
         for variant, sub in mapping.items():
             keys: dict[str, Any] = {}
             collect_schema(sub, keys)
             if keys:
                 variants[str(variant)] = {"keys": keys}
+            if not keys.get(discriminator, {}).get("required"):
+                _fail(f"mqtt.{component}", f"variant {variant!r} does not require {discriminator!r}")
         if variants:
-            return variants, "device_class"
+            return variants, discriminator
 
     if component == "light":
         for variant, sub_module, symbol in (
@@ -515,39 +579,152 @@ def extract_mqtt() -> dict[str, Any]:
 
     out["platforms"] = platforms
 
-    device_schema: dict[str, Any] = {}
-    collect_schema(getattr(schemas_mod, "DEVICE_DISCOVERY_SCHEMA", None), device_schema)
-    out["device_discovery_schema"] = device_schema
+    def table(name: str, schema: Any) -> dict[str, Any]:
+        keys: dict[str, Any] = {}
+        collect_schema(schema, keys)
+        if not keys:
+            _fail(name, "schema yields no keys")
+        return keys
 
-    entity_common: dict[str, Any] = {}
-    collect_schema(getattr(schemas_mod, "MQTT_ENTITY_COMMON_SCHEMA", None), entity_common)
-    out["entity_common_schema"] = entity_common
+    bundle = _require(schemas_mod, "DEVICE_DISCOVERY_SCHEMA")
+    out["device_discovery_schema"] = table("device_discovery_schema", bundle)
+    out["entity_common_schema"] = table(
+        "entity_common_schema", _require(schemas_mod, "MQTT_ENTITY_COMMON_SCHEMA")
+    )
+    # The `device` block of a single entity's discovery payload (from
+    # 2026.11 it may carry `child_device`) ...
+    out["device_info_schema"] = table(
+        "device_info_schema", _require(schemas_mod, "MQTT_ENTITY_DEVICE_INFO_SCHEMA")
+    )
+    # ... and the `device` block of a device bundle, read through the bundle's
+    # own key so a renamed module symbol cannot pick the wrong one.
+    out["bundle_device_info_schema"] = table(
+        "bundle_device_info_schema", _bundle_key(bundle, "device", "bundle_device_info_schema")
+    )
+    out["origin_info_schema"] = table(
+        "origin_info_schema", _require(schemas_mod, "MQTT_ORIGIN_INFO_SCHEMA")
+    )
+    # One element of the bundle's `child_devices` list (2026.11 on; empty
+    # before, where the bundle has no such key).
+    child_devices = _bundle_key(bundle, "child_devices", None)
+    out["child_device_discovery_schema"] = {}
+    if child_devices is not None:
+        if not (isinstance(child_devices, list) and len(child_devices) == 1):
+            _fail("child_device_discovery_schema", "child_devices is not a one-element list validator")
+        else:
+            out["child_device_discovery_schema"] = table(
+                "child_device_discovery_schema", child_devices[0]
+            )
+    # The platforms that are entities: a bundle component of one needs a
+    # unique_id, and a child device's components must be one of them.
+    out["entity_platforms"] = list(_require(mqtt_const, "ENTITY_PLATFORMS") or [])
 
-    device_info: dict[str, Any] = {}
-    collect_schema(getattr(schemas_mod, "MQTT_ENTITY_DEVICE_INFO_SCHEMA", None), device_info)
-    out["device_info_schema"] = device_info
-
-    origin_info: dict[str, Any] = {}
-    collect_schema(getattr(schemas_mod, "MQTT_ORIGIN_INFO_SCHEMA", None), origin_info)
-    out["origin_info_schema"] = origin_info
+    out["device_discovery_required_one_of"] = _probe_required_one_of(
+        schemas_mod,
+        "validate_device_discovery_components",
+        "device_discovery_required_one_of",
+        ["child_devices", "components"],
+        base={"device": {"identifiers": ["catalog-probe"]}},
+        samples={"components": {}, "child_devices": []},
+        optional=True,
+    )
+    out["device_info_required_one_of"] = _probe_required_one_of(
+        schemas_mod,
+        "validate_device_has_at_least_one_identifier",
+        "device_info_required_one_of",
+        ["connections", "identifiers"],
+        base={},
+        samples={"identifiers": ["catalog-probe"], "connections": [["mac", "02:00:00:00:00:01"]]},
+        optional=False,
+    )
 
     # The two places where MQTT carries feature names as strings rather than
     # inferring them from topic presence.
     out["feature_strings"] = {}
-    alarm_features = getattr(mqtt_const, "ALARM_CONTROL_PANEL_SUPPORTED_FEATURES", None)
+    alarm_features = _require(mqtt_const, "ALARM_CONTROL_PANEL_SUPPORTED_FEATURES")
     if alarm_features:
         out["feature_strings"]["alarm_control_panel"] = sorted(alarm_features)
     try:
         vacuum = _import("homeassistant.components.mqtt.vacuum")
-        s2s = getattr(vacuum, "SERVICE_TO_STRING", {})
+        s2s = _require(vacuum, "SERVICE_TO_STRING") or {}
         out["feature_strings"]["vacuum"] = sorted(s2s.values())
-        default = getattr(vacuum, "DEFAULT_SERVICE_STRINGS", None)
+        default = _require(vacuum, "DEFAULT_SERVICE_STRINGS")
         if default:
             out["feature_strings"]["vacuum_default"] = sorted(default)
     except Exception as err:  # noqa: BLE001
         _fail("mqtt vacuum feature strings", str(err))
 
     return out
+
+
+def _schema_dict(schema: Any) -> dict[Any, Any] | None:
+    """The marker dict of the first vol.Schema inside `schema` (through All)."""
+    if isinstance(schema, vol.Schema):
+        inner = getattr(schema, "schema", None)
+        return inner if isinstance(inner, dict) else _schema_dict(inner)
+    for sub in getattr(schema, "validators", ()) or ():
+        found = _schema_dict(sub)
+        if found is not None:
+            return found
+    return None
+
+
+def _bundle_key(bundle: Any, key: str, fail_as: str | None) -> Any:
+    """The validator of `key` in the device bundle schema.
+
+    With fail_as None a missing key is not a failure (child_devices before
+    2026.11) and None is returned.
+    """
+    markers = _schema_dict(bundle) or {}
+    for marker, validator in markers.items():
+        if _key_name(marker) == key:
+            return validator
+    if fail_as:
+        _fail(fail_as, f"the device bundle schema has no {key!r} key")
+    return None
+
+
+def _probe_required_one_of(
+    module: Any,
+    function: str,
+    key: str,
+    group: list[str],
+    *,
+    base: dict[str, Any],
+    samples: dict[str, Any],
+    optional: bool,
+) -> list[list[str]]:
+    """Declare "at least one of `group`" only when core's own validator says so.
+
+    The rule lives in a validate_* function, which is control flow and cannot be
+    read like a schema. So the declaration is written here and checked against
+    the function: `base` alone must be refused, and `base` plus any one member
+    (with the value from `samples`) must pass. Any other outcome fails the
+    extraction, so the declaration cannot outlive the rule. With optional=True a
+    missing function means the rule does not exist at this release (the
+    schema's Required carries the fact) and yields [].
+    """
+    validate = getattr(module, function, None)
+    if validate is None:
+        if not optional:
+            _fail(key, f"{module.__name__}.{function} is gone")
+        return []
+
+    def accepts(payload: dict[str, Any]) -> bool:
+        try:
+            validate(payload)
+        except vol.Invalid:
+            return False
+        return True
+
+    if accepts(dict(base)):
+        _fail(key, f"{function} accepts a payload without any of {group}")
+        return []
+    for member in group:
+        if not accepts({**base, member: samples[member]}):
+            _fail(key, f"{function} refuses a payload with only {member!r}")
+            return []
+    return [sorted(group)]
 
 
 # --------------------------------------------------------------------------

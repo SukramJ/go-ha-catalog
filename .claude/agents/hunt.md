@@ -1,7 +1,7 @@
 ---
 name: hunt
 description: Adversarial read-only defect hunt over a named area — wire handling, resource leaks, concurrency, silently dropped events, unwired seams. Produces ranked candidates with a reproduction path. It finds and argues; it never fixes.
-model: fable
+model: opus
 effort: high
 tools: Read, Grep, Glob, Bash
 color: red

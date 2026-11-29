@@ -13,7 +13,10 @@ semantics belongs in the consumer — see
 [go-hamqtt](https://github.com/SukramJ/go-hamqtt).
 
 Zero dependencies. The catalog is generated from a `home-assistant/core`
-checkout and regenerated automatically on every stable Home Assistant release.
+checkout and checked daily against every stable Home Assistant release; a
+regeneration becomes a pull request and, when the catalog changed, a release
+after the owner approves it — `SnapshotVersion` says which Home Assistant
+release a tag carries.
 
 ## Usage
 
@@ -24,7 +27,7 @@ import hacatalog "sukramj.dev/go-ha-catalog"
 dc := hacatalog.SensorDeviceClassEnergy
 sc := hacatalog.StateClassTotalIncreasing
 
-// Tables — decoded lazily, cached, shared (treat as read-only).
+// Tables — decoded lazily and cached; each call returns your own copy.
 mqtt, err := hacatalog.LoadMQTT()
 keys := mqtt.Platforms["sensor"].Keys        // every legal key on `sensor`
 _, legal := keys["state_class"]
@@ -70,8 +73,8 @@ Two decoupled schemes, as in
   auto-merge rather than rely on a major bump.
 - `SnapshotVersion` is Home Assistant's **CalVer** (`2026.9.1`) — an upstream
   CalVer can never be a Go major version. `SnapshotRef` records the exact
-  checkout, so a catalog cut from a beta is distinguishable from one cut from
-  the matching release.
+  checkout, so a catalog cut from a commit past a release tag is
+  distinguishable from one cut from the release itself.
 
 ## Regeneration
 
@@ -85,18 +88,22 @@ vocabulary — and only after the owner approves it. A failing regeneration
 opens an issue. A weekly job checks that the committed tables reproduce from
 the release they name.
 
-Manually, against a local checkout:
+Manually, with Home Assistant's code confined to a container (podman or
+docker):
 
 ```sh
-make regenerate HA_CORE=../core   # extract + codegen + stamp + test
+make regenerate-container         # the snapshot's release; TAG=2026.11.3 for another
 make generate                     # only re-run the Go codegen, no venv needed
 make snapshot-version
 ```
 
-`make regenerate` builds a venv from Home Assistant's own `requirements.txt`
-and runs Home Assistant's code with your rights: run it only in a throwaway
-environment (a container or VM without your credentials). The first run is
-slow.
+`make regenerate-container` clones the release into a scratch directory,
+installs its `requirements.txt` into a container volume keyed by the core
+commit, extracts with the network off and with nothing of yours mounted but
+the extractor and an empty output directory, then takes the tables through the
+same checks as the workflow and stamps and tests on the host. The first run is
+slow. `make regenerate HA_CORE=…` does the same on the host with your rights
+and refuses unless `ALLOW_HOST_REGEN=1` (throwaway environments only).
 
 ## Development
 

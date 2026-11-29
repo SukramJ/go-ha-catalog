@@ -9,7 +9,7 @@ make setup                        # install the pinned gofumpt and golangci-lint
 make check                        # vet + fmt-check + lint + race tests — the gate
 make test                         # race tests only
 make fuzz-smoke                   # every Fuzz target for 10 s
-make regenerate HA_CORE=../core   # full regeneration: extract + codegen + stamp + test
+make regenerate-container         # full regeneration, HA's code confined to a container (TAG=… optional)
 make generate                     # only re-run the Go codegen from committed data/
 make snapshot-version             # the embedded HA CalVer
 go test -run TestName ./...       # a single test
@@ -66,12 +66,23 @@ Recorded as ADR 0070 in openccu-loom.
    `import homeassistant` and a `ruff: noqa: E402`.
 2. **`_DEPRECATED_*` unit constants.** `PERCENTAGE` is now
    `UnitOfRatio.PERCENTAGE.value`; `ppm`/`ppb` moved into `UnitOfRatio`. The
-   old names survive as placeholder objects. Walking module globals without
-   skipping them bakes dead constants into the catalog.
+   old names survive as placeholder objects
+   (`2026.10.4:const.py:811-830`). Walking module globals
+   without skipping them bakes dead constants into the catalog. What keeps
+   them out is `extract_units` taking only names that start with `UnitOf` —
+   none of the placeholders does, so its `_DEPRECATED_` test never fires;
+   `TestUnitEnumsAreUnitOfClasses` guards the prefix filter. Deprecated enum
+   *members* are not filtered: `MediaPlayerState.STANDBY`, deprecated for
+   2026.8.0 (`2026.10.4:components/media_player/const.py:73`, `:83`), is
+   extracted and generated like any other member.
 
 A third is generated *around* rather than worked around: `AMBIGUOUS_UNITS`
-rewrites the legacy micro sign U+00B5 to U+03BC. Home Assistant discards a
-whole discovery config over the wrong one, with no error anywhere.
+maps the legacy micro sign U+00B5 to U+03BC. MQTT rewrites a payload's unit
+through it before validating it (`2026.10.4:components/mqtt/sensor.py:141-143`,
+the device-class check after it at `:148-155`; `number.py:72-76` likewise), so
+the legacy spelling is accepted, not refused — but Home Assistant stores
+another spelling than the one sent. Emit the canonical form; a mismatch is an
+advisory.
 
 ## Meta-schemas
 
@@ -79,7 +90,8 @@ whole discovery config over the wrong one, with no error anywhere.
 discriminator before dispatching to sub-schemas. Reading it instead of the
 sub-schemas yields one key and looks plausible — so `_platform_variants()` is
 checked **before** `DISCOVERY_SCHEMA`, and `TestEveryPlatformHasASchema` fails
-any platform with fewer than four keys.
+any platform with fewer than four keys (except `device_automation` and `tag`,
+small by nature).
 
 ## What cannot be generated
 
@@ -99,14 +111,19 @@ hand-ported Go with a source reference comment:
 
 Module tags are SemVer, held in v0 (`script/next-version.sh`);
 `SnapshotVersion` is HA's CalVer. hadiff's verdict sets the bump: **breaking**
-— a generated constant removed or changed in value, or a data-only fact
+— a generated constant removed or changed in value, a data-only fact
 removed (a table key, a list member such as a unit, a whole table, a
-`required` flip) — bumps the **minor** (`v0.4.0` → `v0.5.0`); **additive** —
-new constants, new keys, changed defaults — bumps the patch. In v0 a breaking
+`required` flip), or a constraint tightened (a key added as required, an
+`allowed` list appearing, a changed `type` or `discriminator`, an
+`exclusive`/`inclusive` group appearing or changing, any change to a
+`*required_one_of` list) — bumps the **minor** (`v0.4.0` → `v0.5.0`);
+**additive** — new constants, new keys, changed defaults — bumps the patch. In v0 a breaking
 change is therefore not a major bump, and consumers' `dependabot-auto-merge`
 does not hold it back by itself: the gate is each consumer's explicit
 exclusion of go-ha-catalog from auto-merge, and the owner's approval of the
 tag job in the `release` environment (decision 11 of the 2026-11 review).
+Every API break gets a line and a migration note under "Unreleased" in
+`CHANGELOG.md` in the pull request that makes it (decision 4).
 
 `.github/workflows/regenerate-on-ha-release.yml` polls the
 `home-assistant/core` releases API daily and regenerates on a new stable tag
@@ -116,52 +133,69 @@ extractor records it as `commit` in `data/snapshot.json`. Betas are skipped.
 Every regeneration gets a PR, vocabulary-neutral ones included — without the
 committed stamp the poll would re-extract the same release forever.
 
-The regeneration is two jobs, because extracting runs Home Assistant's code
-and everything its `requirements.txt` pulls from PyPI (decision 13):
+The regeneration is three jobs, because extracting runs Home Assistant's code
+and everything its `requirements.txt` pulls from PyPI (decision 13), and
+stamping runs Go and fetches modules:
 
 - `extract` holds no secret, a read-only token, no persisted credentials and
   no cache. It runs `script/regenerate.sh` with `EXTRACT_ONLY=1` and uploads
   `data/*.json`, nothing else. The extractor fails on any vocabulary it cannot
   read (`ALLOWED_FAILURES` in `script/extract.py` lists accepted gaps; empty).
-- `publish` runs on a fresh runner from main's own tree in the `regen`
-  environment. It accepts only flat, plainly named `*.json` files, checks that
-  `snapshot.json` names the resolved release and commit, runs
-  `script/stamp.sh`, hadiff and the tests, and commits exactly `data/`,
-  `gen_vocab.go` and `hacatalog.go` to a `regen/ha-<tag>` branch with an
+- `build` runs on a fresh runner from main's own tree, still without a secret.
+  `script/take-data.sh` accepts exactly the files of `script/tables.txt` (the
+  one list of tables; adding one changes it, `extract.py` and the tests
+  together) and checks that `snapshot.json` names the resolved release and
+  commit; then `script/stamp.sh`, hadiff and the tests run, and exactly
+  `data/`, `gen_vocab.go` and `hacatalog.go` are uploaded.
+- `push` runs in the `regen` environment and runs nothing but git and gh: it
+  takes those paths by name, commits them to a `regen/ha-<tag>` branch, pushes
+  with the token in a one-off header (never in `.git/config`) and opens an
   auto-merge pull request.
 
 A failing run opens or comments on one issue "Regeneration failing": a red
-guard stops the pipeline until a human acts.
+guard stops the pipeline until a human acts. `reproduce.yml` and the tagging
+workflow report failures the same way.
 
-Tagging is a second workflow, `tag-on-regen-merge.yml`, firing when a `regen/`
-branch of this repository lands on main. Its first job, without any secret,
-refuses a merge that touched anything but the generated paths and recomputes
-hadiff's verdict from the diff that actually merged rather than trusting the
-one the regeneration run computed. Only when the verdict is not `none` does the
-second job start, in the `release` environment, and wait for the owner's
-approval (decision 11); it refuses a pull request not opened by the
-regeneration App and pushes the tag. So a release happens **only when the
-catalog actually changed**, the owner is asked only then, and the stamp merges
-either way. `release-on-tag.yml` turns a `vX.Y.Z` tag into a
-GitHub release.
+Tagging is a second workflow, `tag-on-regen-merge.yml`, running on every push
+to main. Its first job, without any secret, goes on only for a squash-merged
+`regen/` pull request of the regeneration App, refuses a merge that touched
+anything but the generated paths, and computes hadiff's verdict over
+**everything since the last release tag** — so a regeneration whose tag was
+rejected or superseded rides into the next release with its changes in the
+report and in the bump. Only when the verdict is not `none` does the second
+job start, in the `release` environment, and wait for the owner's approval
+(decisions 11, 17); it pushes the tag with the release App. So a release
+happens **only when the catalog actually changed**, the owner is asked only
+then, and the stamp merges either way. `release-on-tag.yml` runs the tagged
+tree's tests with a read-only token and creates the GitHub release with `gh`.
 
-Both privileged jobs use a GitHub App installed on this repository only
-(decision 12; repository variable `REGEN_APP_CLIENT_ID`, secret
-`REGEN_APP_PRIVATE_KEY` in the `regen` and `release` environments), with
-contents and pull-requests write. `GITHUB_TOKEN` cannot do either half: a
-branch it pushes and a PR it opens trigger neither `ci.yml` nor `codeql.yml`,
-so the required checks never report and auto-merge waits forever; and a tag it
-pushes does not trigger `release-on-tag.yml`. No workflow that holds the App
-key uses a cache, and Dependabot never auto-merges a GitHub Actions update here
-(decision 9).
+Two GitHub Apps, installed on this repository only (decisions 12, 17):
+
+- the **regeneration App** (variable `REGEN_APP_CLIENT_ID`, secret
+  `REGEN_APP_PRIVATE_KEY` in the `regen` environment; contents and
+  pull-requests write) pushes `regen/` branches and opens their pull requests;
+- the **release App** (variable `RELEASE_APP_CLIENT_ID`, secret
+  `RELEASE_APP_PRIVATE_KEY` in the `release` environment only, which is
+  restricted to `main` and needs the owner's approval; contents write) pushes
+  tags. The tag ruleset lets only it and the owner create `v*` tags.
+
+`GITHUB_TOKEN` cannot do either half: a branch it pushes and a PR it opens
+trigger neither `ci.yml` nor `codeql.yml`, so the required checks never report
+and auto-merge waits forever; and a tag it pushes does not trigger
+`release-on-tag.yml`. No workflow uses a Go cache (regeneration code runs on
+main and could seed one), and Dependabot never auto-merges a GitHub Actions or
+Docker update here (decision 9).
 
 `reproduce.yml` re-extracts weekly from the release recorded in
 `data/snapshot.json`, without privileges, and fails when a table differs from
 what is committed.
 
-`make regenerate` runs Home Assistant's code and PyPI packages with your
-rights: run it only in a throwaway environment (a container or VM without your
-credentials).
+Locally, regenerate with `make regenerate-container`: Home Assistant's code
+and PyPI packages run in a container with no network during extraction and
+nothing of the host's mounted but core (read-only), the extractor and an empty
+output directory; the trusted half (`take-data.sh`, `stamp.sh`, tests) runs on
+the host. `make regenerate` runs them with your rights and refuses unless
+`ALLOW_HOST_REGEN=1` (a throwaway environment only).
 
 ## Which model does which work
 
@@ -188,8 +222,12 @@ carry a default model each; the rows below decide when a call overrides it
 | **Implementation**, also on the extractor (`script/extract.py`, `script/gen/`) whose output every consumer compiles against, the workflows (the regeneration and release workflows with the App key) and the licence boundary (`NOTICE.md`); a meta-schema rule once the pattern exists, a test on the generated vocabulary; the release note and docs; rebases and merge conflicts | **Opus** (the `impl` default; also what fast mode runs on; the paths named here in the coordinating session) — with the Fable read of the next row before it merges where it touches one of those paths or mirrors Home Assistant core |
 | **Review** of a slice's pull request | **Opus** does the code review — correctness, concurrency, error paths, tests, the fixed report shape. **Fable** reads on top, bounded: behaviour against Home Assistant core at `SnapshotVersion`, the paths of the row above, and every finding of high or medium severity for confirmation before it reaches an implementer |
 | **Citations** | **Opus** checks every range (the file, the lines, the construct the sentence names). **Fable** reads every citation that is the reason for behaviour ("as Home Assistant core does", a source reference comment), every doubtful one and a sample of the rest |
-| Work a test or generator checks immediately: `make regenerate HA_CORE=../core`, `make generate`, `gofumpt`; search and first reading of a tree whose result a stronger model or the owner reads again | **Sonnet** (the `guard` default; `impl` with `model: "sonnet"`) |
+| Work a test or generator checks immediately: `make generate`, `gofumpt` (never `make regenerate`: it runs Home Assistant's code and PyPI packages, so it runs in CI or `make regenerate-container`, not as an agent on the owner's machine); search and first reading of a tree whose result a stronger model or the owner reads again | **Sonnet** (the `guard` default; `impl` with `model: "sonnet"`) |
 | Mechanical inventories whose answer is a list the caller can re-grep: which files reference X, which links are dead, which entries lack a counterpart | **Haiku** (`sweep` default) |
+
+Until the owner lifts it, his rule of 2026-11-24 (decision 7 of the
+2026-11 review) runs every Fable row above on **Opus**; `hunt` is set to
+`model: opus` accordingly.
 
 Sonnet never writes a claim about a Home Assistant core schema, platform or
 unit into the repo. Opus does not either: it writes what Fable's fact note

@@ -92,39 +92,42 @@ var validPlatform = map[Platform]struct{}{
 }
 
 // Platforms lists every MQTT-capable platform, in Home Assistant's own order.
-var Platforms = []Platform{
-	PlatformAlarmControlPanel,
-	PlatformBinarySensor,
-	PlatformButton,
-	PlatformCamera,
-	PlatformClimate,
-	PlatformCover,
-	PlatformDate,
-	PlatformDatetime,
-	PlatformDeviceAutomation,
-	PlatformDeviceTracker,
-	PlatformEvent,
-	PlatformFan,
-	PlatformHumidifier,
-	PlatformImage,
-	PlatformInfrared,
-	PlatformLawnMower,
-	PlatformLight,
-	PlatformLock,
-	PlatformNotify,
-	PlatformNumber,
-	PlatformScene,
-	PlatformSiren,
-	PlatformSelect,
-	PlatformSensor,
-	PlatformSwitch,
-	PlatformTag,
-	PlatformText,
-	PlatformTime,
-	PlatformUpdate,
-	PlatformVacuum,
-	PlatformValve,
-	PlatformWaterHeater,
+// Each call returns a new slice: the caller may modify it.
+func Platforms() []Platform {
+	return []Platform{
+		PlatformAlarmControlPanel,
+		PlatformBinarySensor,
+		PlatformButton,
+		PlatformCamera,
+		PlatformClimate,
+		PlatformCover,
+		PlatformDate,
+		PlatformDatetime,
+		PlatformDeviceAutomation,
+		PlatformDeviceTracker,
+		PlatformEvent,
+		PlatformFan,
+		PlatformHumidifier,
+		PlatformImage,
+		PlatformInfrared,
+		PlatformLawnMower,
+		PlatformLight,
+		PlatformLock,
+		PlatformNotify,
+		PlatformNumber,
+		PlatformScene,
+		PlatformSiren,
+		PlatformSelect,
+		PlatformSensor,
+		PlatformSwitch,
+		PlatformTag,
+		PlatformText,
+		PlatformTime,
+		PlatformUpdate,
+		PlatformVacuum,
+		PlatformValve,
+		PlatformWaterHeater,
+	}
 }
 
 // EntityCategory is Home Assistant's entity category: a hint that an entity is
@@ -221,7 +224,7 @@ const (
 	SensorDeviceClassPM1                           SensorDeviceClass = "pm1"
 	SensorDeviceClassPM10                          SensorDeviceClass = "pm10"
 	SensorDeviceClassPM25                          SensorDeviceClass = "pm25"
-	SensorDeviceClassPm4                           SensorDeviceClass = "pm4"
+	SensorDeviceClassPM4                           SensorDeviceClass = "pm4"
 	SensorDeviceClassPower                         SensorDeviceClass = "power"
 	SensorDeviceClassPowerFactor                   SensorDeviceClass = "power_factor"
 	SensorDeviceClassPrecipitation                 SensorDeviceClass = "precipitation"
@@ -297,7 +300,7 @@ var validSensorDeviceClass = map[SensorDeviceClass]struct{}{
 	SensorDeviceClassPM1:                           {},
 	SensorDeviceClassPM10:                          {},
 	SensorDeviceClassPM25:                          {},
-	SensorDeviceClassPm4:                           {},
+	SensorDeviceClassPM4:                           {},
 	SensorDeviceClassPower:                         {},
 	SensorDeviceClassPowerFactor:                   {},
 	SensorDeviceClassPrecipitation:                 {},
@@ -441,7 +444,7 @@ const (
 	NumberDeviceClassPM1                           NumberDeviceClass = "pm1"
 	NumberDeviceClassPM10                          NumberDeviceClass = "pm10"
 	NumberDeviceClassPM25                          NumberDeviceClass = "pm25"
-	NumberDeviceClassPm4                           NumberDeviceClass = "pm4"
+	NumberDeviceClassPM4                           NumberDeviceClass = "pm4"
 	NumberDeviceClassPower                         NumberDeviceClass = "power"
 	NumberDeviceClassPowerFactor                   NumberDeviceClass = "power_factor"
 	NumberDeviceClassPrecipitation                 NumberDeviceClass = "precipitation"
@@ -513,7 +516,7 @@ var validNumberDeviceClass = map[NumberDeviceClass]struct{}{
 	NumberDeviceClassPM1:                           {},
 	NumberDeviceClassPM10:                          {},
 	NumberDeviceClassPM25:                          {},
-	NumberDeviceClassPm4:                           {},
+	NumberDeviceClassPM4:                           {},
 	NumberDeviceClassPower:                         {},
 	NumberDeviceClassPowerFactor:                   {},
 	NumberDeviceClassPrecipitation:                 {},
@@ -904,8 +907,10 @@ var validHVACAction = map[HVACAction]struct{}{
 	HVACActionPreheating: {},
 }
 
-// ColorMode is a light's color capability. Unlike most mode lists, MQTT does
-// constrain this one: supported_color_modes is schema-validated.
+// ColorMode is a light's color capability. Valid covers Home Assistant's whole
+// ColorMode enum, "unknown" included; the narrower MQTT whitelist for the json
+// schema's supported_color_modes is LoadMQTT's
+// Platforms["light"].Variants["json"].Keys["supported_color_modes"].Allowed.
 type ColorMode string
 
 const (
