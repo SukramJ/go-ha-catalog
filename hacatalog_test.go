@@ -459,3 +459,22 @@ func TestSchemaKeyTypesAreUsable(t *testing.T) {
 		}
 	}
 }
+
+// TestUnitEnumsAreUnitOfClasses guards trap 2 of CLAUDE.md where it actually
+// bites: the extractor keeps only module globals named UnitOf*, which is what
+// keeps the _DEPRECATED_* placeholder constants out of the catalog. Any other
+// name in units.enums means that filter stopped holding.
+func TestUnitEnumsAreUnitOfClasses(t *testing.T) {
+	units, err := LoadUnits()
+	if err != nil {
+		t.Fatalf("LoadUnits: %v", err)
+	}
+	if len(units.Enums) < 20 {
+		t.Errorf("only %d unit enums — the UnitOf* walk lost its classes", len(units.Enums))
+	}
+	for name := range units.Enums {
+		if !strings.HasPrefix(name, "UnitOf") {
+			t.Errorf("units.enums has %q, not a UnitOf* class", name)
+		}
+	}
+}
