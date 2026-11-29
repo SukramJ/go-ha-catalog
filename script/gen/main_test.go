@@ -62,6 +62,9 @@ func TestCommittedDataReproducesGenVocab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A Windows checkout may carry CRLF (core.autocrlf); the generator
+	// writes LF. The content is what is pinned, not the line ending.
+	want = bytes.ReplaceAll(want, []byte("\r\n"), []byte("\n"))
 	if !bytes.Equal(got, want) {
 		t.Error("gen_vocab.go is stale — run 'make generate'")
 	}
