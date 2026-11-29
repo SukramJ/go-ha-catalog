@@ -4,6 +4,7 @@
 package hacatalog
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,13 +15,15 @@ import (
 // TestGofumptHasOnePin pins the formatter version to one place, the Makefile's
 // GOFUMPT_VERSION, in the exact shape script/stamp.sh reads with sed. A second
 // literal pin (a script or workflow running gofumpt@vX itself) drifts on the
-// next bump: the publish job then formats with another gofumpt than ci.yml's
+// next bump: the regeneration's build job then formats with another gofumpt than ci.yml's
 // codegen check, and every regeneration pull request fails the lint check.
 func TestGofumptHasOnePin(t *testing.T) {
 	raw, err := os.ReadFile("Makefile")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A Windows checkout has CRLF line ends; stamp.sh reads the file on Linux.
+	raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
 	pin := regexp.MustCompile(`(?m)^GOFUMPT_VERSION[ \t]*\??=[ \t]*(v\d[0-9.]*)$`)
 	if n := len(pin.FindAll(raw, -1)); n != 1 {
 		t.Fatalf("Makefile has %d GOFUMPT_VERSION lines of the shape script/stamp.sh reads, want 1", n)
