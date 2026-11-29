@@ -42,6 +42,7 @@ import argparse
 import enum
 import inspect
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -54,6 +55,21 @@ import voluptuous as vol  # this is probatio's shim, thanks to the import above
 # --------------------------------------------------------------------------
 
 UNDEFINED = object()
+
+# Every "  ! …" line below is a vocabulary the extractor could not read. Before
+# phase 0 of the 2026-11 review they were warnings, so a missing native library
+# or an upstream rename silently dropped a table and the next release removed
+# its Go type. Now each one is recorded and main() fails unless the key is
+# listed here — an empty set means every target must resolve.
+ALLOWED_FAILURES: frozenset[str] = frozenset()
+
+FAILURES: list[str] = []
+
+
+def _fail(key: str, message: str) -> None:
+    """Record an extraction failure; main() turns it into a non-zero exit."""
+    FAILURES.append(key)
+    print(f"  ! {key}: {message}", file=sys.stderr)
 
 
 def _enum_values(cls: type[enum.Enum]) -> list[str]:
@@ -310,11 +326,11 @@ def _resolve(spec: tuple[str, str, str]) -> tuple[str, Any] | None:
     try:
         module = _import(module_path)
     except Exception as err:  # noqa: BLE001 - report and continue
-        print(f"  ! {key}: cannot import {module_path}: {err}", file=sys.stderr)
+        _fail(key, f"cannot import {module_path}: {err}")
         return None
     obj = getattr(module, symbol, None)
     if obj is None:
-        print(f"  ! {key}: {module_path}.{symbol} is gone", file=sys.stderr)
+        _fail(key, f"{module_path}.{symbol} is gone")
         return None
     return key, obj
 
@@ -365,7 +381,7 @@ def extract_units() -> dict[str, Any]:
             if unit_class and valid:
                 converters[unit_class] = _sorted_strs(valid)
     except Exception as err:  # noqa: BLE001
-        print(f"  ! unit converters unavailable: {err}", file=sys.stderr)
+        _fail("unit converters", f"unavailable: {err}")
 
     return {"enums": units, "converters": converters}
 
@@ -403,7 +419,7 @@ def extract_relations() -> dict[str, Any]:
             for k, v in getattr(number_const, "DEVICE_CLASS_UNITS", {}).items()
         }
     except Exception as err:  # noqa: BLE001
-        print(f"  ! number DEVICE_CLASS_UNITS unavailable: {err}", file=sys.stderr)
+        _fail("number DEVICE_CLASS_UNITS", f"unavailable: {err}")
 
     return out
 
@@ -442,7 +458,7 @@ def _platform_variants(component: str, module: Any) -> tuple[dict[str, Any], str
                         None,
                     )
                 except Exception as err:  # noqa: BLE001
-                    print(f"  ! mqtt.light.{sub_module}: {err}", file=sys.stderr)
+                    _fail(f"mqtt.light.{sub_module}", str(err))
                     continue
             if schema is None:
                 continue
@@ -475,7 +491,7 @@ def extract_mqtt() -> dict[str, Any]:
         try:
             module = _import(module_path)
         except Exception as err:  # noqa: BLE001
-            print(f"  ! mqtt.{component}: {err}", file=sys.stderr)
+            _fail(f"mqtt.{component}", str(err))
             continue
 
         # Variants are checked BEFORE DISCOVERY_SCHEMA: light and infrared carry
@@ -495,7 +511,7 @@ def extract_mqtt() -> dict[str, Any]:
             platforms[component] = {"keys": keys}
             continue
 
-        print(f"  ! mqtt.{component}: no DISCOVERY_SCHEMA found", file=sys.stderr)
+        _fail(f"mqtt.{component}", "no DISCOVERY_SCHEMA found")
 
     out["platforms"] = platforms
 
@@ -529,7 +545,7 @@ def extract_mqtt() -> dict[str, Any]:
         if default:
             out["feature_strings"]["vacuum_default"] = sorted(default)
     except Exception as err:  # noqa: BLE001
-        print(f"  ! mqtt vacuum feature strings: {err}", file=sys.stderr)
+        _fail("mqtt vacuum feature strings", str(err))
 
     return out
 
@@ -539,20 +555,50 @@ def extract_mqtt() -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
-def ha_version(core: Path) -> dict[str, str]:
-    const = _import("homeassistant.const")
-    version = f"{const.MAJOR_VERSION}.{const.MINOR_VERSION}.{const.PATCH_VERSION}"
+# What reaches Go source and the release notes from core is validated here,
+# before it is written: the version is Home Assistant's CalVer, the ref is what
+# `git describe` prints for a release or beta tag, the commit a full SHA.
+VERSION_RE = re.compile(r"^[0-9]{4}\.[0-9]{1,2}\.[0-9]+$")
+REF_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$")
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def _git(core: Path, *args: str) -> str:
     try:
-        ref = subprocess.run(
-            ["git", "describe", "--tags"],
+        return subprocess.run(
+            ["git", *args],
             cwd=core,
             capture_output=True,
             text=True,
             check=False,
         ).stdout.strip()
     except OSError:
-        ref = ""
-    return {"version": version, "ref": ref or version}
+        return ""
+
+
+def ha_version(core: Path) -> dict[str, str]:
+    const = _import("homeassistant.const")
+    version = f"{const.MAJOR_VERSION}.{const.MINOR_VERSION}.{const.PATCH_VERSION}"
+    if not VERSION_RE.fullmatch(version):
+        raise SystemExit(f"error: Home Assistant version {version!r} is not CalVer")
+
+    # `git describe` and `rev-parse` only count when core is its own
+    # repository: an export without .git inside another checkout (the
+    # gitignored ./core) would otherwise report that checkout's describe.
+    ref, commit = "", ""
+    toplevel = _git(core, "rev-parse", "--show-toplevel")
+    if toplevel and Path(toplevel).resolve() == core:
+        ref = _git(core, "describe", "--tags")
+        commit = _git(core, "rev-parse", "HEAD")
+    ref = ref or version
+    if not REF_RE.fullmatch(ref):
+        raise SystemExit(f"error: core ref {ref!r} is not a plain tag description")
+    meta = {"version": version, "ref": ref}
+    if commit:
+        if not COMMIT_RE.fullmatch(commit):
+            raise SystemExit(f"error: core commit {commit!r} is not a SHA-1")
+        meta["commit"] = commit
+    return meta
 
 
 def write_json(path: Path, payload: Any) -> None:
@@ -590,6 +636,14 @@ def main() -> int:
     write_json(out / "mqtt.json", extract_mqtt())
     write_json(out / "snapshot.json", meta)
 
+    unexpected = sorted(set(FAILURES) - ALLOWED_FAILURES)
+    if unexpected:
+        print(
+            f"error: {len(unexpected)} vocabularies could not be extracted: "
+            + ", ".join(unexpected),
+            file=sys.stderr,
+        )
+        return 1
     print("done")
     return 0
 
