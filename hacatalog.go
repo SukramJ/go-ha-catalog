@@ -132,19 +132,44 @@ type MQTT struct {
 	OriginAbbreviations map[string]string `json:"origin_abbreviations"`
 
 	// SupportedComponents is the whitelist for a device bundle's
-	// components[*].platform.
+	// components[*].platform. A child device's components are narrower: their
+	// platform must be one of EntityPlatforms.
 	SupportedComponents []string `json:"supported_components"`
+	// EntityPlatforms is core's ENTITY_PLATFORMS, in core's order: the
+	// supported components that are entity platforms (all but
+	// device_automation and tag at 2026.10.4). From 2026.11 it is the
+	// whitelist for a child device's components[*].platform
+	// (2026.11.3:components/mqtt/schemas.py:282-287).
+	EntityPlatforms []string `json:"entity_platforms"`
 
 	Platforms map[string]PlatformSchema `json:"platforms"`
 
 	// DeviceDiscoverySchema is the device-based bundle published at
 	// <prefix>/device/<node_id>/config.
 	DeviceDiscoverySchema map[string]SchemaKey `json:"device_discovery_schema"`
+	// DeviceDiscoveryRequiredOneOf lists groups of DeviceDiscoverySchema keys:
+	// of each inner list Home Assistant requires at least one key in a
+	// bundle, though no member is Required on its own (from 2026.11:
+	// components or child_devices). Empty when no such rule exists.
+	DeviceDiscoveryRequiredOneOf [][]string `json:"device_discovery_required_one_of"`
+	// ChildDeviceDiscoverySchema is the schema of one element of a bundle's
+	// child_devices list; empty before Home Assistant 2026.11.
+	ChildDeviceDiscoverySchema map[string]SchemaKey `json:"child_device_discovery_schema"`
 	// EntityCommonSchema holds the keys every entity accepts.
 	EntityCommonSchema map[string]SchemaKey `json:"entity_common_schema"`
-	// DeviceInfoSchema and OriginInfoSchema are the two nested blocks.
+	// DeviceInfoSchema is the `device` block of a per-entity discovery
+	// payload; OriginInfoSchema is the `origin` block.
 	DeviceInfoSchema map[string]SchemaKey `json:"device_info_schema"`
 	OriginInfoSchema map[string]SchemaKey `json:"origin_info_schema"`
+	// BundleDeviceInfoSchema is the `device` block of a device bundle. From
+	// 2026.11 it is stricter than DeviceInfoSchema: the per-entity block
+	// gains child_device, the bundle's does not
+	// (2026.11.3:components/mqtt/schemas.py:193-201, :205-211).
+	BundleDeviceInfoSchema map[string]SchemaKey `json:"bundle_device_info_schema"`
+	// DeviceInfoRequiredOneOf lists groups of device-block keys: of each
+	// inner list Home Assistant requires at least one (identifiers or
+	// connections), though no member is Required on its own.
+	DeviceInfoRequiredOneOf [][]string `json:"device_info_required_one_of"`
 
 	// FeatureStrings covers the two platforms that carry feature names as
 	// strings in the payload rather than inferring them from topic presence:
@@ -336,6 +361,18 @@ func cloneKeys(m map[string]SchemaKey) map[string]SchemaKey {
 	})
 }
 
+// cloneGroups copies a list of key groups, each inner list too.
+func cloneGroups(g [][]string) [][]string {
+	if g == nil {
+		return nil
+	}
+	out := make([][]string, len(g))
+	for i, group := range g {
+		out[i] = slices.Clone(group)
+	}
+	return out
+}
+
 // cloneJSON copies a value encoding/json decoded into an any.
 func cloneJSON(v any) any {
 	switch v := v.(type) {
@@ -360,6 +397,7 @@ func cloneMQTT(m MQTT) MQTT {
 	m.DeviceAbbreviations = maps.Clone(m.DeviceAbbreviations)
 	m.OriginAbbreviations = maps.Clone(m.OriginAbbreviations)
 	m.SupportedComponents = slices.Clone(m.SupportedComponents)
+	m.EntityPlatforms = slices.Clone(m.EntityPlatforms)
 	m.Platforms = cloneMap(m.Platforms, func(p PlatformSchema) PlatformSchema {
 		p.Keys = cloneKeys(p.Keys)
 		p.Variants = cloneMap(p.Variants, func(v Variant) Variant {
@@ -369,6 +407,10 @@ func cloneMQTT(m MQTT) MQTT {
 		return p
 	})
 	m.DeviceDiscoverySchema = cloneKeys(m.DeviceDiscoverySchema)
+	m.DeviceDiscoveryRequiredOneOf = cloneGroups(m.DeviceDiscoveryRequiredOneOf)
+	m.ChildDeviceDiscoverySchema = cloneKeys(m.ChildDeviceDiscoverySchema)
+	m.BundleDeviceInfoSchema = cloneKeys(m.BundleDeviceInfoSchema)
+	m.DeviceInfoRequiredOneOf = cloneGroups(m.DeviceInfoRequiredOneOf)
 	m.EntityCommonSchema = cloneKeys(m.EntityCommonSchema)
 	m.DeviceInfoSchema = cloneKeys(m.DeviceInfoSchema)
 	m.OriginInfoSchema = cloneKeys(m.OriginInfoSchema)

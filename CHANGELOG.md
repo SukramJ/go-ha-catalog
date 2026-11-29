@@ -34,6 +34,15 @@ Every breaking change carries a **Migration** note.
 
 ### Added
 
+- `MQTT.EntityPlatforms` (core's `ENTITY_PLATFORMS`: the whitelist for a
+  child device's components from Home Assistant 2026.11),
+  `MQTT.BundleDeviceInfoSchema` (a bundle's `device` block, stricter than the
+  per-entity `DeviceInfoSchema` from 2026.11), `MQTT.ChildDeviceDiscoverySchema`
+  (one element of a bundle's `child_devices`), and the one-of rules
+  `MQTT.DeviceDiscoveryRequiredOneOf` (`components` or `child_devices`, from
+  2026.11) and `MQTT.DeviceInfoRequiredOneOf` (`identifiers` or
+  `connections`): each inner list names keys of which Home Assistant
+  requires at least one, none of them `Required` on its own.
 - `SchemaKey.Exclusive` and `SchemaKey.Inclusive`: the key's group under
   Home Assistant's `Exclusive` (at most one key of the group) and
   `Inclusive` (all keys of the group or none) markers, which the schema

@@ -187,25 +187,81 @@ func TestDispatchingPlatforms(t *testing.T) {
 }
 
 // TestDeviceBundleSchema pins the device-based discovery contract — the only
-// discovery shape this ecosystem publishes. `origin` being required is what
-// distinguishes it from the per-entity form, where origin is optional.
+// discovery shape this ecosystem publishes — as a rule, not as flags, so it
+// holds on both sides of Home Assistant 2026.11, where `components` turned
+// optional beside `child_devices` and "at least one of them" became a
+// validator (2026.11.3:components/mqtt/schemas.py:300, :303, :319-328).
 func TestDeviceBundleSchema(t *testing.T) {
 	mqtt, err := LoadMQTT()
 	if err != nil {
 		t.Fatalf("LoadMQTT: %v", err)
 	}
-	for _, key := range []string{"device", "components", "origin"} {
-		entry, ok := mqtt.DeviceDiscoverySchema[key]
-		if !ok {
-			t.Errorf("device bundle schema missing %q", key)
-			continue
-		}
-		if !entry.Required {
-			t.Errorf("device bundle key %q is optional — want required", key)
+	bundle := mqtt.DeviceDiscoverySchema
+	// `origin` being required is what distinguishes the bundle from the
+	// per-entity form, where origin is optional.
+	for _, key := range []string{"device", "origin"} {
+		if entry, ok := bundle[key]; !ok || !entry.Required {
+			t.Errorf("device bundle key %q: present %t, want required", key, ok)
 		}
 	}
-	if _, ok := mqtt.DeviceInfoSchema["identifiers"]; !ok {
-		t.Error("device info schema missing identifiers")
+
+	// A bundle without components must stay invalid: either the key is
+	// Required, or a one-of group names it.
+	if !bundle["components"].Required {
+		named := false
+		for _, group := range mqtt.DeviceDiscoveryRequiredOneOf {
+			if slices.Contains(group, "components") {
+				named = true
+			}
+		}
+		if !named {
+			t.Error("components is optional and no DeviceDiscoveryRequiredOneOf group names it — a bundle without components would pass")
+		}
+	}
+
+	// Every member of every group is a key of its schema and not Required on
+	// its own; anything else is a stale declaration.
+	groups := func(name string, list [][]string, schemas ...map[string]SchemaKey) {
+		for _, group := range list {
+			if len(group) < 2 {
+				t.Errorf("%s: group %q has fewer than two keys", name, group)
+			}
+			for _, key := range group {
+				for _, schema := range schemas {
+					entry, ok := schema[key]
+					if !ok {
+						t.Errorf("%s: %q is not a key of its schema", name, key)
+					} else if entry.Required {
+						t.Errorf("%s: %q is Required, so the group says nothing", name, key)
+					}
+				}
+			}
+		}
+	}
+	groups("device_discovery_required_one_of", mqtt.DeviceDiscoveryRequiredOneOf, bundle)
+	groups("device_info_required_one_of", mqtt.DeviceInfoRequiredOneOf, mqtt.DeviceInfoSchema, mqtt.BundleDeviceInfoSchema)
+
+	if len(mqtt.EntityPlatforms) == 0 {
+		t.Error("EntityPlatforms is empty")
+	}
+	for _, p := range mqtt.EntityPlatforms {
+		if !slices.Contains(mqtt.SupportedComponents, p) {
+			t.Errorf("entity platform %q is not a supported component", p)
+		}
+	}
+
+	if len(mqtt.BundleDeviceInfoSchema) == 0 {
+		t.Error("BundleDeviceInfoSchema is empty")
+	}
+	if _, perEntity := mqtt.DeviceInfoSchema["child_device"]; perEntity {
+		if _, inBundle := mqtt.BundleDeviceInfoSchema["child_device"]; inBundle {
+			t.Error("the bundle's device block accepts child_device; Home Assistant's does not")
+		}
+	}
+	for _, schema := range []map[string]SchemaKey{mqtt.DeviceInfoSchema, mqtt.BundleDeviceInfoSchema} {
+		if _, ok := schema["identifiers"]; !ok {
+			t.Error("a device info schema is missing identifiers")
+		}
 	}
 	if _, ok := mqtt.OriginInfoSchema["name"]; !ok {
 		t.Error("origin info schema missing name")
