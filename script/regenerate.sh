@@ -27,7 +27,17 @@ CORE="$(cd "$CORE" && pwd)"
 }
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VENV="${HA_CATALOG_VENV:-$ROOT/.venv}"
+# One venv per core commit (or version, for an export without .git): a venv
+# reused across releases keeps packages core dropped, and the probatio trap of
+# extract.py depends on what is importable.
+KEY="$(git -C "$CORE" rev-parse --show-toplevel 2>/dev/null)"
+if [ "$KEY" = "$CORE" ]; then
+	KEY="$(git -C "$CORE" rev-parse --short=12 HEAD)"
+else
+	KEY="$(sed -n 's/^MAJOR_VERSION: Final = \([0-9]*\)$/\1/p; s/^MINOR_VERSION: Final = \([0-9]*\)$/.\1/p; s/^PATCH_VERSION: Final = "\(.*\)"$/.\1/p' "$CORE/homeassistant/const.py" | tr -d '\n')"
+fi
+[ -n "$KEY" ] || { echo "cannot identify the core tree at $CORE" >&2; exit 1; }
+VENV="${HA_CATALOG_VENV:-$ROOT/.venv/$KEY}"
 PYTHON="${PYTHON:-python3}"
 
 # paho-mqtt is not in core's requirements.txt — it is the mqtt integration's own
@@ -42,6 +52,7 @@ PAHO_VERSION="$(sed -n 's/.*"paho-mqtt==\([0-9.]*\)".*/\1/p' \
 
 if [ ! -x "$VENV/bin/python" ]; then
 	echo "creating venv at $VENV"
+	mkdir -p "$(dirname "$VENV")"
 	"$PYTHON" -m venv "$VENV"
 fi
 
@@ -49,6 +60,7 @@ echo "installing Home Assistant runtime requirements (this is slow the first tim
 "$VENV/bin/pip" install --quiet --upgrade pip
 "$VENV/bin/pip" install --quiet -r "$CORE/requirements.txt"
 "$VENV/bin/pip" install --quiet "paho-mqtt==$PAHO_VERSION"
+echo "pip freeze: $("$VENV/bin/pip" freeze --disable-pip-version-check | sha256sum | cut -d' ' -f1)"
 
 echo "extracting"
 PYTHONPATH="$CORE" "$VENV/bin/python" "$ROOT/script/extract.py" \

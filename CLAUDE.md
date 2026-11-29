@@ -9,7 +9,7 @@ make setup                        # install the pinned gofumpt and golangci-lint
 make check                        # vet + fmt-check + lint + race tests — the gate
 make test                         # race tests only
 make fuzz-smoke                   # every Fuzz target for 10 s
-make regenerate HA_CORE=../core   # full regeneration — runs HA's code: throwaway env only, never an agent
+make regenerate-container         # full regeneration, HA's code confined to a container (TAG=… optional)
 make generate                     # only re-run the Go codegen from committed data/
 make snapshot-version             # the embedded HA CalVer
 go test -run TestName ./...       # a single test
@@ -133,54 +133,69 @@ extractor records it as `commit` in `data/snapshot.json`. Betas are skipped.
 Every regeneration gets a PR, vocabulary-neutral ones included — without the
 committed stamp the poll would re-extract the same release forever.
 
-The regeneration is two jobs, because extracting runs Home Assistant's code
-and everything its `requirements.txt` pulls from PyPI (decision 13):
+The regeneration is three jobs, because extracting runs Home Assistant's code
+and everything its `requirements.txt` pulls from PyPI (decision 13), and
+stamping runs Go and fetches modules:
 
 - `extract` holds no secret, a read-only token, no persisted credentials and
   no cache. It runs `script/regenerate.sh` with `EXTRACT_ONLY=1` and uploads
   `data/*.json`, nothing else. The extractor fails on any vocabulary it cannot
   read (`ALLOWED_FAILURES` in `script/extract.py` lists accepted gaps; empty).
-- `publish` runs on a fresh runner from main's own tree in the `regen`
-  environment. It accepts exactly the files of `script/tables.txt` (the one
-  list of tables; adding one changes it, `extract.py` and the tests
-  together), checks that `snapshot.json` names the resolved release and
-  commit, runs
-  `script/stamp.sh`, hadiff and the tests, and commits exactly `data/`,
-  `gen_vocab.go` and `hacatalog.go` to a `regen/ha-<tag>` branch with an
+- `build` runs on a fresh runner from main's own tree, still without a secret.
+  `script/take-data.sh` accepts exactly the files of `script/tables.txt` (the
+  one list of tables; adding one changes it, `extract.py` and the tests
+  together) and checks that `snapshot.json` names the resolved release and
+  commit; then `script/stamp.sh`, hadiff and the tests run, and exactly
+  `data/`, `gen_vocab.go` and `hacatalog.go` are uploaded.
+- `push` runs in the `regen` environment and runs nothing but git and gh: it
+  takes those paths by name, commits them to a `regen/ha-<tag>` branch, pushes
+  with the token in a one-off header (never in `.git/config`) and opens an
   auto-merge pull request.
 
 A failing run opens or comments on one issue "Regeneration failing": a red
-guard stops the pipeline until a human acts.
+guard stops the pipeline until a human acts. `reproduce.yml` and the tagging
+workflow report failures the same way.
 
-Tagging is a second workflow, `tag-on-regen-merge.yml`, firing when a `regen/`
-branch of this repository lands on main. Its first job, without any secret,
-refuses a merge that touched anything but the generated paths and recomputes
-hadiff's verdict from the diff that actually merged rather than trusting the
-one the regeneration run computed. Only when the verdict is not `none` does the
-second job start, in the `release` environment, and wait for the owner's
-approval (decision 11); it refuses a pull request not opened by the
-regeneration App and pushes the tag. So a release happens **only when the
-catalog actually changed**, the owner is asked only then, and the stamp merges
-either way. `release-on-tag.yml` turns a `vX.Y.Z` tag into a
-GitHub release.
+Tagging is a second workflow, `tag-on-regen-merge.yml`, running on every push
+to main. Its first job, without any secret, goes on only for a squash-merged
+`regen/` pull request of the regeneration App, refuses a merge that touched
+anything but the generated paths, and computes hadiff's verdict over
+**everything since the last release tag** — so a regeneration whose tag was
+rejected or superseded rides into the next release with its changes in the
+report and in the bump. Only when the verdict is not `none` does the second
+job start, in the `release` environment, and wait for the owner's approval
+(decisions 11, 17); it pushes the tag with the release App. So a release
+happens **only when the catalog actually changed**, the owner is asked only
+then, and the stamp merges either way. `release-on-tag.yml` runs the tagged
+tree's tests with a read-only token and creates the GitHub release with `gh`.
 
-Both privileged jobs use a GitHub App installed on this repository only
-(decision 12; repository variable `REGEN_APP_CLIENT_ID`, secret
-`REGEN_APP_PRIVATE_KEY` in the `regen` and `release` environments), with
-contents and pull-requests write. `GITHUB_TOKEN` cannot do either half: a
-branch it pushes and a PR it opens trigger neither `ci.yml` nor `codeql.yml`,
-so the required checks never report and auto-merge waits forever; and a tag it
-pushes does not trigger `release-on-tag.yml`. No workflow that holds the App
-key uses a cache, and Dependabot never auto-merges a GitHub Actions update here
-(decision 9).
+Two GitHub Apps, installed on this repository only (decisions 12, 17):
+
+- the **regeneration App** (variable `REGEN_APP_CLIENT_ID`, secret
+  `REGEN_APP_PRIVATE_KEY` in the `regen` environment; contents and
+  pull-requests write) pushes `regen/` branches and opens their pull requests;
+- the **release App** (variable `RELEASE_APP_CLIENT_ID`, secret
+  `RELEASE_APP_PRIVATE_KEY` in the `release` environment only, which is
+  restricted to `main` and needs the owner's approval; contents write) pushes
+  tags. The tag ruleset lets only it and the owner create `v*` tags.
+
+`GITHUB_TOKEN` cannot do either half: a branch it pushes and a PR it opens
+trigger neither `ci.yml` nor `codeql.yml`, so the required checks never report
+and auto-merge waits forever; and a tag it pushes does not trigger
+`release-on-tag.yml`. No workflow uses a Go cache (regeneration code runs on
+main and could seed one), and Dependabot never auto-merges a GitHub Actions or
+Docker update here (decision 9).
 
 `reproduce.yml` re-extracts weekly from the release recorded in
 `data/snapshot.json`, without privileges, and fails when a table differs from
 what is committed.
 
-`make regenerate` runs Home Assistant's code and PyPI packages with your
-rights: run it only in a throwaway environment (a container or VM without your
-credentials).
+Locally, regenerate with `make regenerate-container`: Home Assistant's code
+and PyPI packages run in a container with no network during extraction and
+nothing of the host's mounted but core (read-only), the extractor and an empty
+output directory; the trusted half (`take-data.sh`, `stamp.sh`, tests) runs on
+the host. `make regenerate` runs them with your rights and refuses unless
+`ALLOW_HOST_REGEN=1` (a throwaway environment only).
 
 ## Which model does which work
 

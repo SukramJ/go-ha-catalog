@@ -93,8 +93,17 @@ tidy: ## sync go.mod
 .PHONY: check
 check: vet fmt-check lint test ## the pre-commit / pre-push gate
 
+.PHONY: regenerate-container
+regenerate-container: ## regenerate data/ + gen_vocab.go from Home Assistant $(TAG) (default: the snapshot) in a container, then test
+	script/regenerate-container.sh $(TAG)
+	$(MAKE) --no-print-directory test
+
 .PHONY: regenerate
-regenerate: ## regenerate data/ + gen_vocab.go from $(HA_CORE) and re-run the tests
+regenerate: ## regenerate on the host from $(HA_CORE) — runs Home Assistant's code; throwaway environments only (ALLOW_HOST_REGEN=1)
+	@[ "$(ALLOW_HOST_REGEN)" = 1 ] || { \
+	  echo "make regenerate runs Home Assistant's code and its PyPI packages with your rights."; \
+	  echo "Use make regenerate-container, or set ALLOW_HOST_REGEN=1 in a throwaway environment."; \
+	  exit 1; }
 	script/regenerate.sh $(HA_CORE)
 	# The same formatter as `generate` and the CI check, whatever the script ran.
 	$(GOFUMPT) -w hacatalog.go gen_vocab.go

@@ -88,19 +88,22 @@ vocabulary — and only after the owner approves it. A failing regeneration
 opens an issue. A weekly job checks that the committed tables reproduce from
 the release they name.
 
-Manually, against a local checkout — in a throwaway environment only, see
-below:
+Manually, with Home Assistant's code confined to a container (podman or
+docker):
 
 ```sh
-make regenerate HA_CORE=../core   # extract + codegen + stamp + test
+make regenerate-container         # the snapshot's release; TAG=2026.11.3 for another
 make generate                     # only re-run the Go codegen, no venv needed
 make snapshot-version
 ```
 
-`make regenerate` builds a venv from Home Assistant's own `requirements.txt`
-and runs Home Assistant's code with your rights: run it only in a throwaway
-environment (a container or VM without your credentials). The first run is
-slow.
+`make regenerate-container` clones the release into a scratch directory,
+installs its `requirements.txt` into a container volume keyed by the core
+commit, extracts with the network off and with nothing of yours mounted but
+the extractor and an empty output directory, then takes the tables through the
+same checks as the workflow and stamps and tests on the host. The first run is
+slow. `make regenerate HA_CORE=…` does the same on the host with your rights
+and refuses unless `ALLOW_HOST_REGEN=1` (throwaway environments only).
 
 ## Development
 
