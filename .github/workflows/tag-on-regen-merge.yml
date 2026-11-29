@@ -14,11 +14,13 @@ name: "Release: tag a merged regeneration"
 #   hadiff "minor" (additive)                  -> patch bump
 #   hadiff "none"                              -> no tag, the stamp merges alone
 #
-# The job runs in the `release` environment: it waits for the owner's approval
-# before it reads the App key, so nothing Home Assistant's source produced is
-# tagged without a human look. It also refuses a PR that was not opened by the
-# regeneration App from this repository, or whose merge touched anything but
-# the generated paths.
+# Two jobs. `classify` holds no secret: it checks that the merge touched only
+# the generated paths and computes hadiff's verdict. Only when there is
+# something to release does `tag` start, in the `release` environment, so it
+# waits for the owner's approval before it reads the App key — nothing Home
+# Assistant's source produced is tagged without a human look, and a
+# vocabulary-neutral merge asks nobody. `tag` also refuses a PR that was not
+# opened by the regeneration App.
 #
 # To cut a release the diff does not justify — re-releasing an unchanged
 # catalog, say — push the tag by hand: release-on-tag.yml treats a hand-pushed
@@ -38,45 +40,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  tag:
+  classify:
     if: >-
       github.repository_owner == 'SukramJ'
       && github.event.pull_request.merged == true
       && startsWith(github.event.pull_request.head.ref, 'regen/')
       && github.event.pull_request.head.repo.full_name == github.repository
-    name: Tag ${{ github.event.pull_request.head.ref }}
+    name: Classify ${{ github.event.pull_request.head.ref }}
     runs-on: ubuntu-latest
-    environment: release
+    outputs:
+      sha: ${{ steps.merged.outputs.sha }}
+      bump: ${{ steps.diff.outputs.bump }}
     steps:
-      # The App token for the same reason release automation always needs one
-      # here: a tag pushed with GITHUB_TOKEN does not trigger release-on-tag.yml,
-      # so the GitHub Release would never be created.
-      - name: App token
-        id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ vars.REGEN_APP_CLIENT_ID }}
-          private-key: ${{ secrets.REGEN_APP_PRIVATE_KEY }}
-          permission-contents: write
-
-      - name: Check the PR came from the regeneration App
-        env:
-          AUTHOR: ${{ github.event.pull_request.user.login }}
-          APP_SLUG: ${{ steps.app.outputs.app-slug }}
-        run: |
-          [ "$AUTHOR" = "${APP_SLUG}[bot]" ] || {
-            echo "::error::$AUTHOR is not ${APP_SLUG}[bot] — refusing to tag" >&2
-            exit 1
-          }
-
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ steps.app.outputs.token }}
           ref: main
-          # next-version.sh reads the tag list, and hadiff needs the commit the
-          # merge landed on top of.
+          # hadiff needs the commit the merge landed on top of.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -113,26 +95,81 @@ jobs:
           set -euo pipefail
           # hadiff compares directories, so both sides have to be materialised
           # out of git rather than diffed in place.
-          rm -rf /tmp/before /tmp/after
-          mkdir -p /tmp/before /tmp/after
-          git archive "${SHA}^" data | tar -x -C /tmp/before
-          git archive "${SHA}"  data | tar -x -C /tmp/after
+          B="$RUNNER_TEMP/before"; A="$RUNNER_TEMP/after"
+          mkdir -p "$B" "$A" "$RUNNER_TEMP/report"
+          git archive "${SHA}^" data | tar -x -C "$B"
+          git archive "${SHA}"  data | tar -x -C "$A"
 
-          go build -o /tmp/hadiff ./script/hadiff
+          go build -o "$RUNNER_TEMP/hadiff" ./script/hadiff
           # hadiff exits non-zero to signal a verdict, so it must not abort the
           # step; the JSON is the contract, the exit code only a convenience.
           set +e
-          /tmp/hadiff -old /tmp/before/data -new /tmp/after/data -format json > /tmp/hadiff.json
+          "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" -format json > "$RUNNER_TEMP/hadiff.json"
           set -e
-          cat /tmp/hadiff.json
-          echo "bump=$(jq -er .bump /tmp/hadiff.json)" >> "$GITHUB_OUTPUT"
-          /tmp/hadiff -old /tmp/before/data -new /tmp/after/data > /tmp/hadiff.txt || true
+          cat "$RUNNER_TEMP/hadiff.json"
+          echo "bump=$(jq -er .bump "$RUNNER_TEMP/hadiff.json")" >> "$GITHUB_OUTPUT"
+          "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" > "$RUNNER_TEMP/report/hadiff.txt" || true
+
+      - name: Keep the report for the tag
+        if: steps.diff.outputs.bump != 'none'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hadiff-report
+          path: ${{ runner.temp }}/report/hadiff.txt
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: No tag (vocabulary unchanged)
+        if: steps.diff.outputs.bump == 'none'
+        run: |
+          echo "The merged regeneration moved no vocabulary — snapshot stamp only, no tag."
+
+  tag:
+    needs: classify
+    if: needs.classify.outputs.bump != 'none'
+    name: Tag ${{ github.event.pull_request.head.ref }}
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      # The App token for the same reason release automation always needs one
+      # here: a tag pushed with GITHUB_TOKEN does not trigger release-on-tag.yml,
+      # so the GitHub Release would never be created.
+      - name: App token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.REGEN_APP_CLIENT_ID }}
+          private-key: ${{ secrets.REGEN_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Check the PR came from the regeneration App
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          [ "$AUTHOR" = "${APP_SLUG}[bot]" ] || {
+            echo "::error::$AUTHOR is not ${APP_SLUG}[bot] — refusing to tag" >&2
+            exit 1
+          }
+
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app.outputs.token }}
+          ref: main
+          # next-version.sh reads the tag list.
+          fetch-depth: 0
+
+      - name: Fetch the report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hadiff-report
+          path: ${{ runner.temp }}/report
 
       - name: Tag and release
-        if: steps.diff.outputs.bump != 'none'
         env:
-          SHA: ${{ steps.merged.outputs.sha }}
-          BUMP: ${{ steps.diff.outputs.bump }}
+          SHA: ${{ needs.classify.outputs.sha }}
+          BUMP: ${{ needs.classify.outputs.bump }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
@@ -155,12 +192,7 @@ jobs:
           # The hadiff report rides in the tag annotation rather than in a
           # committed file: release-on-tag.yml reads it back from there, so
           # nothing stale is left in the tree for the next release to inherit.
-          { echo "$SUBJECT"; echo; cat /tmp/hadiff.txt; } > /tmp/tag-message.txt
-          git tag -a -F /tmp/tag-message.txt "$VERSION" "$SHA"
+          { echo "$SUBJECT"; echo; cat "$RUNNER_TEMP/report/hadiff.txt"; } > "$RUNNER_TEMP/tag-message.txt"
+          git tag -a -F "$RUNNER_TEMP/tag-message.txt" "$VERSION" "$SHA"
           git push origin "$VERSION"
           echo "released $VERSION ($BUMP) from Home Assistant $UPSTREAM"
-
-      - name: No tag (vocabulary unchanged)
-        if: steps.diff.outputs.bump == 'none'
-        run: |
-          echo "The merged regeneration moved no vocabulary — snapshot stamp only, no tag."
