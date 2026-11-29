@@ -115,7 +115,14 @@ func TestEveryPlatformHasASchema(t *testing.T) {
 			// A platform with a handful of keys is a red flag: `light` and
 			// `infrared` both carry a meta-schema that only validates the
 			// discriminator, and reading that instead of the sub-schemas is a
-			// silent extraction bug.
+			// silent extraction bug. device_automation (4 keys) and tag (6)
+			// are small by nature — the two supported components outside
+			// core's ENTITY_PLATFORMS (2026.10.4:components/mqtt/const.py:388-419)
+			// — and one upstream key removal there would trip this alarm for
+			// the wrong reason.
+			if component == "device_automation" || component == "tag" {
+				continue
+			}
 			if len(schema.Keys) < 4 {
 				t.Errorf("platform %q has only %d keys — meta-schema read instead of the real one?",
 					component, len(schema.Keys))
