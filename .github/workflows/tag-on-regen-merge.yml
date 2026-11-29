@@ -1,26 +1,29 @@
 name: "Release: tag a merged regeneration"
-# Pushes the module tag for a regeneration pull request once it lands on main.
+# Pushes the module tag once a regeneration pull request lands on main.
 #
-# Tagging cannot live in regenerate-on-ha-release.yml any more: that workflow
-# ends at an auto-merge PR and the merge is asynchronous, so a tag pushed there
-# would point at a branch commit that may never become main.
+# Tagging cannot live in regenerate-on-ha-release.yml: that workflow ends at an
+# auto-merge PR and the merge is asynchronous, so a tag pushed there would
+# point at a branch commit that may never become main.
 #
-# The verdict is not carried over from the regeneration run. It is recomputed
-# here from the diff that actually landed, so the tag describes main's real
-# content even if the PR was edited or rebased between opening and merging.
+# Triggered by the push to main, not by the pull request event, so the
+# `release` environment can be restricted to main. The verdict is computed
+# against the LAST RELEASE TAG, not against the merge's parent: a regeneration
+# whose tag was rejected, cancelled or superseded rides into the next release
+# with its changes in the report and in the bump.
 #
 # Bump mapping (see script/next-version.sh for why the module stays in v0.x):
-#   hadiff "major" (a Go constant disappeared) -> minor bump
-#   hadiff "minor" (additive)                  -> patch bump
-#   hadiff "none"                              -> no tag, the stamp merges alone
+#   hadiff "major" (a breaking change)   -> minor bump
+#   hadiff "minor" (additive)            -> patch bump
+#   hadiff "none"                        -> no tag, the stamp merges alone
 #
-# Two jobs. `classify` holds no secret: it checks that the merge touched only
-# the generated paths and computes hadiff's verdict. Only when there is
-# something to release does `tag` start, in the `release` environment, so it
-# waits for the owner's approval before it reads the App key — nothing Home
+# Two jobs. `classify` holds no secret: it checks that the pushed commit is a
+# squash-merged regeneration PR of the regeneration App that touched only the
+# generated paths, and computes hadiff's verdict. Only when there is something
+# to release does `tag` start, in the `release` environment, so it waits for
+# the owner's approval before it reads the release App's key — nothing Home
 # Assistant's source produced is tagged without a human look, and a
-# vocabulary-neutral merge asks nobody. `tag` also refuses a PR that was not
-# opened by the regeneration App.
+# vocabulary-neutral merge asks nobody. Only the release App and the owner may
+# create v* tags (tag ruleset).
 #
 # To cut a release the diff does not justify — re-releasing an unchanged
 # catalog, say — push the tag by hand: release-on-tag.yml treats a hand-pushed
@@ -28,77 +31,96 @@ name: "Release: tag a merged regeneration"
 #
 # yamllint disable-line rule:truthy
 on:
-  pull_request:
-    types: [closed]
+  push:
     branches: [main]
 
 permissions:
   contents: read
 
-concurrency:
-  group: tag-regen
-  cancel-in-progress: false
-
 jobs:
   classify:
-    if: >-
-      github.repository_owner == 'SukramJ'
-      && github.event.pull_request.merged == true
-      && startsWith(github.event.pull_request.head.ref, 'regen/')
-      && github.event.pull_request.head.repo.full_name == github.repository
-    name: Classify ${{ github.event.pull_request.head.ref }}
+    if: github.repository_owner == 'SukramJ'
+    name: Classify ${{ github.sha }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      sha: ${{ steps.merged.outputs.sha }}
+      release: ${{ steps.pr.outputs.release }}
       bump: ${{ steps.diff.outputs.bump }}
+      base: ${{ steps.diff.outputs.base }}
     steps:
+      - name: Find the pull request behind the push
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Squash is the only merge method this repository allows, so a
+          # merged PR is exactly one commit, and GitHub links it back.
+          gh api "repos/$GH_REPO/commits/$SHA/pulls" \
+            --jq '[.[] | select(.merge_commit_sha == env.SHA)] | first // {} | [.head.ref // "", .head.repo.full_name // "", .user.login // ""] | @tsv' \
+            > "$RUNNER_TEMP/pr.tsv"
+          IFS=$'\t' read -r REF REPO AUTHOR < "$RUNNER_TEMP/pr.tsv" || true
+          echo "PR head '$REF' from '$REPO' by '$AUTHOR'"
+          if [[ "$REF" == regen/* ]] && [ "$REPO" = "$GH_REPO" ] &&
+            [ "$AUTHOR" = "sukramj-ha-catalog-regen[bot]" ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "not a merged regeneration of the regeneration App — nothing to tag"
+          fi
+
       - name: Checkout main
+        if: steps.pr.outputs.release == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
-          # hadiff needs the commit the merge landed on top of.
+          # hadiff needs the last release tag and the merge's parent.
           fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Go
+        if: steps.pr.outputs.release == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
 
-      - name: Locate the merged commit
-        id: merged
+      - name: Check what the merge touched
+        if: steps.pr.outputs.release == 'true'
         env:
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # Squash is the only merge method this repository allows, so this is
-          # the single commit the PR became on main. Checked rather than
-          # assumed: if the checkout raced the merge, tagging whatever HEAD
-          # happens to be is worse than failing here.
-          [ -n "$MERGE_SHA" ] || { echo "no merge_commit_sha in the event payload" >&2; exit 1; }
-          git merge-base --is-ancestor "$MERGE_SHA" HEAD || {
-            echo "$MERGE_SHA is not on main — refusing to tag" >&2
-            exit 1
-          }
+          test "$(git rev-parse HEAD)" = "$SHA"
           # The merge may carry the generated paths only.
-          OTHER="$(git diff --name-only "${MERGE_SHA}^" "$MERGE_SHA" |
-            grep -vE '^(data/[a-z0-9_]+\.json|gen_vocab\.go|hacatalog\.go)$' || true)"
+          OTHER="$(git diff --name-only "${SHA}^" "$SHA" |
+            grep -vxF -f <(sed 's|^|data/|' script/tables.txt; echo gen_vocab.go; echo hacatalog.go) || true)"
           [ -z "$OTHER" ] || { echo "::error::the merge touched other paths:"; echo "$OTHER"; exit 1; }
-          echo "sha=$MERGE_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Classify what landed
+      - name: Classify everything since the last release
+        if: steps.pr.outputs.release == 'true'
         id: diff
         env:
-          SHA: ${{ steps.merged.outputs.sha }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          BASE="$(script/next-version.sh --latest)"
+          [ -n "$BASE" ] || { echo "::error::no release tag to classify against"; exit 1; }
+          # A release already at or after this commit makes this run stale.
+          if [ -n "$(git tag --list 'v*' --contains "$SHA")" ]; then
+            echo "a v* tag already contains $SHA — nothing to tag"
+            echo "bump=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # hadiff compares directories, so both sides have to be materialised
           # out of git rather than diffed in place.
           B="$RUNNER_TEMP/before"; A="$RUNNER_TEMP/after"
           mkdir -p "$B" "$A" "$RUNNER_TEMP/report"
-          git archive "${SHA}^" data | tar -x -C "$B"
-          git archive "${SHA}"  data | tar -x -C "$A"
+          git archive "$BASE" data | tar -x -C "$B"
+          git archive "$SHA"  data | tar -x -C "$A"
 
           go build -o "$RUNNER_TEMP/hadiff" ./script/hadiff
           # hadiff exits non-zero to signal a verdict, so it must not abort the
@@ -107,11 +129,15 @@ jobs:
           "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" -format json > "$RUNNER_TEMP/hadiff.json"
           set -e
           cat "$RUNNER_TEMP/hadiff.json"
-          echo "bump=$(jq -er .bump "$RUNNER_TEMP/hadiff.json")" >> "$GITHUB_OUTPUT"
-          "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" > "$RUNNER_TEMP/report/hadiff.txt" || true
+          {
+            echo "bump=$(jq -er .bump "$RUNNER_TEMP/hadiff.json")"
+            echo "base=$BASE"
+          } >> "$GITHUB_OUTPUT"
+          { echo "Changes since ${BASE}:"; echo;
+            "$RUNNER_TEMP/hadiff" -old "$B/data" -new "$A/data" || true; } > "$RUNNER_TEMP/report/hadiff.txt"
 
       - name: Keep the report for the tag
-        if: steps.diff.outputs.bump != 'none'
+        if: steps.pr.outputs.release == 'true' && steps.diff.outputs.bump != 'none'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hadiff-report
@@ -119,46 +145,39 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: No tag (vocabulary unchanged)
-        if: steps.diff.outputs.bump == 'none'
-        run: |
-          echo "The merged regeneration moved no vocabulary — snapshot stamp only, no tag."
-
   tag:
     needs: classify
-    if: needs.classify.outputs.bump != 'none'
-    name: Tag ${{ github.event.pull_request.head.ref }}
+    if: needs.classify.outputs.release == 'true' && needs.classify.outputs.bump != 'none'
+    name: Tag ${{ github.sha }}
     runs-on: ubuntu-latest
     environment: release
+    permissions:
+      contents: read
+    # One release waits for approval at a time. A newer run that queues
+    # behind it replaces an older queued one, which is harmless: the newer
+    # diff runs from the last release and so covers the older merge too.
+    concurrency:
+      group: tag-regen
+      cancel-in-progress: false
     steps:
-      # The App token for the same reason release automation always needs one
-      # here: a tag pushed with GITHUB_TOKEN does not trigger release-on-tag.yml,
-      # so the GitHub Release would never be created.
+      # The release App, not the regeneration App: its key lives only in this
+      # environment, and the tag ruleset lets only it and the owner create v*
+      # tags. A tag pushed with GITHUB_TOKEN would not trigger
+      # release-on-tag.yml.
       - name: App token
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.REGEN_APP_CLIENT_ID }}
-          private-key: ${{ secrets.REGEN_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
-
-      - name: Check the PR came from the regeneration App
-        env:
-          AUTHOR: ${{ github.event.pull_request.user.login }}
-          APP_SLUG: ${{ steps.app.outputs.app-slug }}
-        run: |
-          [ "$AUTHOR" = "${APP_SLUG}[bot]" ] || {
-            echo "::error::$AUTHOR is not ${APP_SLUG}[bot] — refusing to tag" >&2
-            exit 1
-          }
 
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ steps.app.outputs.token }}
-          ref: main
           # next-version.sh reads the tag list.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Fetch the report
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -168,20 +187,26 @@ jobs:
 
       - name: Tag and release
         env:
-          SHA: ${{ needs.classify.outputs.sha }}
+          SHA: ${{ github.sha }}
           BUMP: ${{ needs.classify.outputs.bump }}
+          BASE: ${{ needs.classify.outputs.base }}
+          TOKEN: ${{ steps.app.outputs.token }}
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
+          # The release the diff was computed against must still be the last
+          # one, else the report would not cover what this tag ships.
+          test "$(script/next-version.sh --latest)" = "$BASE"
+          [ -z "$(git tag --list 'v*' --contains "$SHA")" ] || { echo "already released"; exit 0; }
           VERSION="$(script/next-version.sh "$BUMP")"
-          # Read the snapshot off the commit being tagged, not off the PR
-          # title — the committed constant is the one consumers will see.
+          # Read the snapshot off the commit being tagged — the committed
+          # constant is the one consumers will see.
           UPSTREAM="$(git show "${SHA}:hacatalog.go" |
             sed -n 's/^const SnapshotVersion = "\(.*\)"$/\1/p')"
           [ -n "$UPSTREAM" ] || { echo "SnapshotVersion not found in ${SHA}" >&2; exit 1; }
 
           if [ "$BUMP" = "major" ]; then
-            SUBJECT="feat(catalog)!: Home Assistant ${UPSTREAM} (vocabulary removals)"
+            SUBJECT="feat(catalog)!: Home Assistant ${UPSTREAM} (breaking catalog changes)"
           else
             SUBJECT="feat(catalog): Home Assistant ${UPSTREAM}"
           fi
@@ -190,9 +215,33 @@ jobs:
           git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
 
           # The hadiff report rides in the tag annotation rather than in a
-          # committed file: release-on-tag.yml reads it back from there, so
-          # nothing stale is left in the tree for the next release to inherit.
+          # committed file: release-on-tag.yml reads it back from there.
           { echo "$SUBJECT"; echo; cat "$RUNNER_TEMP/report/hadiff.txt"; } > "$RUNNER_TEMP/tag-message.txt"
           git tag -a -F "$RUNNER_TEMP/tag-message.txt" "$VERSION" "$SHA"
-          git push origin "$VERSION"
-          echo "released $VERSION ($BUMP) from Home Assistant $UPSTREAM"
+          AUTH="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" push origin "$VERSION"
+          echo "released $VERSION ($BUMP since $BASE) from Home Assistant $UPSTREAM"
+
+  report-failure:
+    needs: [classify, tag]
+    if: failure() && github.repository_owner == 'SukramJ'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the release issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="Release tagging failing"
+          BODY="Tagging ${GITHUB_SHA} failed: ${RUN_URL}"
+          N="$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')"
+          if [ -n "$N" ]; then
+            gh issue comment "$N" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
