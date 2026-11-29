@@ -766,6 +766,9 @@
   "radio_frequency": {
     "_": {
       "default": "mdi:radio-tower"
+    },
+    "receiver": {
+      "default": "mdi:antenna"
     }
   },
   "remote": {
