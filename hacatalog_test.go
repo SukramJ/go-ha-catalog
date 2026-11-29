@@ -261,9 +261,11 @@ func TestEnergyAdmitsTotalStateClasses(t *testing.T) {
 	}
 }
 
-// TestAmbiguousUnitsCarryTheMicroSign pins the trap that costs a whole config:
-// Home Assistant rewrites the legacy micro sign U+00B5 to U+03BC, and a payload
-// that disagrees is discarded with no error anywhere.
+// TestAmbiguousUnitsCarryTheMicroSign pins the rewrite consumers must mirror:
+// Home Assistant's MQTT sensor rewrites the legacy micro sign U+00B5 to U+03BC
+// before validating the unit (2026.10.4:components/mqtt/sensor.py:141-143), so
+// a payload with the legacy sign is accepted but stored under another spelling
+// than the one sent.
 func TestAmbiguousUnitsCarryTheMicroSign(t *testing.T) {
 	rel, err := LoadRelations()
 	if err != nil {
@@ -348,7 +350,7 @@ func TestGeneratedVocabulariesMatchEnums(t *testing.T) {
 	}
 }
 
-// TestSnapshotConstantsMatchTheData guards the sed-stamping in regenerate.sh.
+// TestSnapshotConstantsMatchTheData guards the sed-stamping in script/stamp.sh.
 // The constants and data/snapshot.json are written by two different steps, and
 // nothing but this test notices when one of them is skipped.
 func TestSnapshotConstantsMatchTheData(t *testing.T) {
@@ -411,7 +413,7 @@ func TestIconsCoverTheCommonDomains(t *testing.T) {
 // TestSchemaKeyTypesAreUsable pins the field a consumer generates typed structs
 // from. Two properties matter more than breadth: the type must be one of the
 // five names a generator can switch on, and it must be per-platform — `max` is
-// a float on `number` and an integer on `cover`, and a table that flattened
+// a float on `number` and an integer on `text`, and a table that flattened
 // them would hand every consumer the wrong type on one of the two.
 func TestSchemaKeyTypesAreUsable(t *testing.T) {
 	mqtt, err := LoadMQTT()

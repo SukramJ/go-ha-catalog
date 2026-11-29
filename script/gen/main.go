@@ -19,7 +19,8 @@
 // that map to one identifier, fail the run: each would change the generated
 // API, or leave a vocabulary without one, without the diff noticing.
 //
-// Run it through `make regenerate`, after script/extract.py.
+// script/stamp.sh runs it after script/extract.py; `make generate` runs it
+// alone over the committed data/.
 package main
 
 import (

@@ -77,6 +77,14 @@ type SchemaKey struct {
 	// nil means the schema does not constrain the value. Note that most HA
 	// mode lists (hvac modes, fan modes) are deliberately unconstrained at the
 	// schema level and only checked at entity setup.
+	//
+	// The values are in string form whatever Type says, sorted as strings:
+	// `qos` carries ["0","1","2"] (Type "int"), climate's `precision`
+	// ["0.1","0.5","1"] (Type "float"). Compare a payload value after
+	// formatting it per Type. A whitelist hidden inside a function validator
+	// is not seen: `qos` carries Allowed only on light's json schema, because
+	// everywhere else core validates it through valid_qos_schema, a function
+	// around the In (2026.10.4:components/mqtt/util.py:46, :329-332).
 	Allowed []string `json:"allowed,omitempty"`
 	// Type names the JSON type the key's validator accepts: "bool", "int",
 	// "float", "list" or "str". Empty when the validator says nothing useful.
@@ -131,7 +139,9 @@ type MQTT struct {
 	OriginInfoSchema map[string]SchemaKey `json:"origin_info_schema"`
 
 	// FeatureStrings covers the two platforms that carry feature names as
-	// strings in the payload rather than inferring them from topic presence.
+	// strings in the payload rather than inferring them from topic presence:
+	// "alarm_control_panel" and "vacuum" list the names a payload may carry,
+	// and "vacuum_default" (not a platform) lists vacuum's default set.
 	FeatureStrings map[string][]string `json:"feature_strings"`
 }
 
@@ -151,11 +161,11 @@ type Relations struct {
 	// sign U+00B5 to U+03BC.
 	//
 	// Emit the canonical form: it is what Home Assistant stores, so the two
-	// planes agree without a translation step. But the rewrite is a
-	// `.get(unit, unit)` in sensor/__init__.py's
-	// _native_unit_of_measurement_compat, which means the legacy spelling is
-	// accepted, not rejected — so a mismatch is an advisory, never a reason to
-	// withhold the entity.
+	// planes agree without a translation step. But MQTT rewrites a payload's
+	// unit with `AMBIGUOUS_UNITS.get(unit, unit)` before it validates it
+	// (2026.10.4:components/mqtt/sensor.py:141-143), which means the legacy
+	// spelling is accepted, not rejected — so a mismatch is an advisory, never
+	// a reason to withhold the entity.
 	AmbiguousUnits map[string]string `json:"ambiguous_units"`
 	// NumberDeviceClassUnits is the number platform's device class to unit map.
 	NumberDeviceClassUnits map[string][]string `json:"number_device_class_units"`

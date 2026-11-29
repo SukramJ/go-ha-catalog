@@ -9,7 +9,7 @@ make setup                        # install the pinned gofumpt and golangci-lint
 make check                        # vet + fmt-check + lint + race tests — the gate
 make test                         # race tests only
 make fuzz-smoke                   # every Fuzz target for 10 s
-make regenerate HA_CORE=../core   # full regeneration: extract + codegen + stamp + test
+make regenerate HA_CORE=../core   # full regeneration — runs HA's code: throwaway env only, never an agent
 make generate                     # only re-run the Go codegen from committed data/
 make snapshot-version             # the embedded HA CalVer
 go test -run TestName ./...       # a single test
@@ -66,12 +66,23 @@ Recorded as ADR 0070 in openccu-loom.
    `import homeassistant` and a `ruff: noqa: E402`.
 2. **`_DEPRECATED_*` unit constants.** `PERCENTAGE` is now
    `UnitOfRatio.PERCENTAGE.value`; `ppm`/`ppb` moved into `UnitOfRatio`. The
-   old names survive as placeholder objects. Walking module globals without
-   skipping them bakes dead constants into the catalog.
+   old names survive as placeholder objects
+   (`2026.10.4:const.py:811-830`). Walking module globals
+   without skipping them bakes dead constants into the catalog. What keeps
+   them out is `extract_units` taking only names that start with `UnitOf` —
+   none of the placeholders does, so its `_DEPRECATED_` test never fires;
+   `TestUnitEnumsAreUnitOfClasses` guards the prefix filter. Deprecated enum
+   *members* are not filtered: `MediaPlayerState.STANDBY`, deprecated for
+   2026.8.0 (`2026.10.4:components/media_player/const.py:73`, `:83`), is
+   extracted and generated like any other member.
 
 A third is generated *around* rather than worked around: `AMBIGUOUS_UNITS`
-rewrites the legacy micro sign U+00B5 to U+03BC. Home Assistant discards a
-whole discovery config over the wrong one, with no error anywhere.
+maps the legacy micro sign U+00B5 to U+03BC. MQTT rewrites a payload's unit
+through it before validating it (`2026.10.4:components/mqtt/sensor.py:141-143`,
+the device-class check after it at `:148-155`; `number.py:72-76` likewise), so
+the legacy spelling is accepted, not refused — but Home Assistant stores
+another spelling than the one sent. Emit the canonical form; a mismatch is an
+advisory.
 
 ## Meta-schemas
 
@@ -79,7 +90,8 @@ whole discovery config over the wrong one, with no error anywhere.
 discriminator before dispatching to sub-schemas. Reading it instead of the
 sub-schemas yields one key and looks plausible — so `_platform_variants()` is
 checked **before** `DISCOVERY_SCHEMA`, and `TestEveryPlatformHasASchema` fails
-any platform with fewer than four keys.
+any platform with fewer than four keys (except `device_automation` and `tag`,
+small by nature).
 
 ## What cannot be generated
 
@@ -99,10 +111,13 @@ hand-ported Go with a source reference comment:
 
 Module tags are SemVer, held in v0 (`script/next-version.sh`);
 `SnapshotVersion` is HA's CalVer. hadiff's verdict sets the bump: **breaking**
-— a generated constant removed or changed in value, or a data-only fact
+— a generated constant removed or changed in value, a data-only fact
 removed (a table key, a list member such as a unit, a whole table, a
-`required` flip) — bumps the **minor** (`v0.4.0` → `v0.5.0`); **additive** —
-new constants, new keys, changed defaults — bumps the patch. In v0 a breaking
+`required` flip), or a constraint tightened (a key added as required, an
+`allowed` list appearing, a changed `type` or `discriminator`, an
+`exclusive`/`inclusive` group appearing or changing, any change to a
+`*required_one_of` list) — bumps the **minor** (`v0.4.0` → `v0.5.0`);
+**additive** — new constants, new keys, changed defaults — bumps the patch. In v0 a breaking
 change is therefore not a major bump, and consumers' `dependabot-auto-merge`
 does not hold it back by itself: the gate is each consumer's explicit
 exclusion of go-ha-catalog from auto-merge, and the owner's approval of the
@@ -124,8 +139,10 @@ and everything its `requirements.txt` pulls from PyPI (decision 13):
   `data/*.json`, nothing else. The extractor fails on any vocabulary it cannot
   read (`ALLOWED_FAILURES` in `script/extract.py` lists accepted gaps; empty).
 - `publish` runs on a fresh runner from main's own tree in the `regen`
-  environment. It accepts only flat, plainly named `*.json` files, checks that
-  `snapshot.json` names the resolved release and commit, runs
+  environment. It accepts exactly the files of `script/tables.txt` (the one
+  list of tables; adding one changes it, `extract.py` and the tests
+  together), checks that `snapshot.json` names the resolved release and
+  commit, runs
   `script/stamp.sh`, hadiff and the tests, and commits exactly `data/`,
   `gen_vocab.go` and `hacatalog.go` to a `regen/ha-<tag>` branch with an
   auto-merge pull request.
@@ -188,8 +205,12 @@ carry a default model each; the rows below decide when a call overrides it
 | **Implementation**, also on the extractor (`script/extract.py`, `script/gen/`) whose output every consumer compiles against, the workflows (the regeneration and release workflows with the App key) and the licence boundary (`NOTICE.md`); a meta-schema rule once the pattern exists, a test on the generated vocabulary; the release note and docs; rebases and merge conflicts | **Opus** (the `impl` default; also what fast mode runs on; the paths named here in the coordinating session) — with the Fable read of the next row before it merges where it touches one of those paths or mirrors Home Assistant core |
 | **Review** of a slice's pull request | **Opus** does the code review — correctness, concurrency, error paths, tests, the fixed report shape. **Fable** reads on top, bounded: behaviour against Home Assistant core at `SnapshotVersion`, the paths of the row above, and every finding of high or medium severity for confirmation before it reaches an implementer |
 | **Citations** | **Opus** checks every range (the file, the lines, the construct the sentence names). **Fable** reads every citation that is the reason for behaviour ("as Home Assistant core does", a source reference comment), every doubtful one and a sample of the rest |
-| Work a test or generator checks immediately: `make regenerate HA_CORE=../core`, `make generate`, `gofumpt`; search and first reading of a tree whose result a stronger model or the owner reads again | **Sonnet** (the `guard` default; `impl` with `model: "sonnet"`) |
+| Work a test or generator checks immediately: `make generate`, `gofumpt` (never `make regenerate`: it runs Home Assistant's code and PyPI packages, so it runs in CI or `make regenerate-container`, not as an agent on the owner's machine); search and first reading of a tree whose result a stronger model or the owner reads again | **Sonnet** (the `guard` default; `impl` with `model: "sonnet"`) |
 | Mechanical inventories whose answer is a list the caller can re-grep: which files reference X, which links are dead, which entries lack a counterpart | **Haiku** (`sweep` default) |
+
+Until the owner lifts it, his rule of 2026-11-24 (decision 7 of the
+2026-11 review) runs every Fable row above on **Opus**; `hunt` is set to
+`model: opus` accordingly.
 
 Sonnet never writes a claim about a Home Assistant core schema, platform or
 unit into the repo. Opus does not either: it writes what Fable's fact note

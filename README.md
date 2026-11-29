@@ -13,7 +13,10 @@ semantics belongs in the consumer — see
 [go-hamqtt](https://github.com/SukramJ/go-hamqtt).
 
 Zero dependencies. The catalog is generated from a `home-assistant/core`
-checkout and regenerated automatically on every stable Home Assistant release.
+checkout and checked daily against every stable Home Assistant release; a
+regeneration becomes a pull request and, when the catalog changed, a release
+after the owner approves it — `SnapshotVersion` says which Home Assistant
+release a tag carries.
 
 ## Usage
 
@@ -85,7 +88,8 @@ vocabulary — and only after the owner approves it. A failing regeneration
 opens an issue. A weekly job checks that the committed tables reproduce from
 the release they name.
 
-Manually, against a local checkout:
+Manually, against a local checkout — in a throwaway environment only, see
+below:
 
 ```sh
 make regenerate HA_CORE=../core   # extract + codegen + stamp + test
