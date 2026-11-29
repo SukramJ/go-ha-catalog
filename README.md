@@ -24,7 +24,7 @@ import hacatalog "sukramj.dev/go-ha-catalog"
 dc := hacatalog.SensorDeviceClassEnergy
 sc := hacatalog.StateClassTotalIncreasing
 
-// Tables — decoded lazily, cached, shared (treat as read-only).
+// Tables — decoded lazily and cached; each call returns your own copy.
 mqtt, err := hacatalog.LoadMQTT()
 keys := mqtt.Platforms["sensor"].Keys        // every legal key on `sensor`
 _, legal := keys["state_class"]

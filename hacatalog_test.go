@@ -320,11 +320,11 @@ func TestGeneratedPlatformsMatchTheTable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadMQTT: %v", err)
 	}
-	if len(Platforms) != len(mqtt.SupportedComponents) {
+	if len(Platforms()) != len(mqtt.SupportedComponents) {
 		t.Fatalf("generated Platforms has %d entries, table has %d — run `make regenerate`",
-			len(Platforms), len(mqtt.SupportedComponents))
+			len(Platforms()), len(mqtt.SupportedComponents))
 	}
-	for _, p := range Platforms {
+	for _, p := range Platforms() {
 		if !p.Valid() {
 			t.Errorf("generated Platform %q fails its own Valid()", p)
 		}

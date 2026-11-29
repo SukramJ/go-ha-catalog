@@ -15,9 +15,10 @@
 // while the module itself is tagged SemVer. The two are deliberately decoupled:
 // an upstream CalVer can never be a Go major version.
 //
-// Every accessor decodes lazily and caches, so repeated calls are cheap and the
-// init cost of an unused table is never paid. The returned values are shared —
-// treat them as read-only.
+// Every accessor decodes lazily and caches, so the init cost of an unused table
+// is never paid, and hands out a deep copy of the cached table: the caller owns
+// the result and may modify it without reaching another caller in the process.
+// A caller on a hot path keeps its own result rather than loading per lookup.
 package hacatalog
 
 import (
@@ -25,6 +26,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
+	"slices"
 	"sync"
 )
 
@@ -204,7 +207,9 @@ type table[T any] struct {
 	err   error
 }
 
-func (t *table[T]) get(name string) (T, error) {
+// get decodes the table once and returns clone of the cached value, so no
+// caller ever holds a map or slice of the cache (or of another caller).
+func (t *table[T]) get(name string, clone func(T) T) (T, error) {
 	t.once.Do(func() {
 		raw, err := ReadFile(name)
 		if err != nil {
@@ -215,7 +220,11 @@ func (t *table[T]) get(name string) (T, error) {
 			t.err = fmt.Errorf("hacatalog: decode %s: %w", name, err)
 		}
 	})
-	return t.value, t.err
+	if t.err != nil {
+		var zero T
+		return zero, t.err
+	}
+	return clone(t.value), nil
 }
 
 var (
@@ -234,34 +243,150 @@ var (
 )
 
 // LoadMQTT returns the MQTT discovery extract.
-func LoadMQTT() (MQTT, error) { return mqttTable.get("mqtt.json") }
+func LoadMQTT() (MQTT, error) { return mqttTable.get("mqtt.json", cloneMQTT) }
 
 // LoadRelations returns the cross-field tables.
-func LoadRelations() (Relations, error) { return relationsTable.get("relations.json") }
+func LoadRelations() (Relations, error) {
+	return relationsTable.get("relations.json", cloneRelations)
+}
 
 // LoadUnits returns the unit vocabularies and converter sets.
-func LoadUnits() (Units, error) { return unitsTable.get("units.json") }
+func LoadUnits() (Units, error) { return unitsTable.get("units.json", cloneUnits) }
 
 // LoadSensor returns Home Assistant's own generated sensor table.
-func LoadSensor() (Sensor, error) { return sensorTable.get("sensor.json") }
+func LoadSensor() (Sensor, error) { return sensorTable.get("sensor.json", cloneSensor) }
 
 // LoadDeviceClasses returns the per-domain device-class lists, straight from
 // Home Assistant's generated/device_classes.json — the table hassfest keeps
 // current in HA's own CI.
 func LoadDeviceClasses() (map[string][]string, error) {
-	return deviceClassTable.get("device_classes.json")
+	return deviceClassTable.get("device_classes.json", cloneLists)
 }
 
 // LoadIcons returns the icon declarations, keyed domain then device class.
 // The key "_" is the domain's default icon.
-func LoadIcons() (map[string]map[string]Icon, error) { return iconTable.get("icons.json") }
+func LoadIcons() (map[string]map[string]Icon, error) {
+	return iconTable.get("icons.json", func(m map[string]map[string]Icon) map[string]map[string]Icon {
+		return cloneMap(m, func(icons map[string]Icon) map[string]Icon { return cloneMap(icons, cloneIcon) })
+	})
+}
 
 // LoadFeatures returns the entity feature bitmasks, keyed platform then feature
 // name. MQTT does not transmit these — it infers supported features from topic
 // presence — but a consumer projecting a device model onto MQTT still needs to
 // know which capabilities exist.
-func LoadFeatures() (map[string]map[string]int, error) { return featureTable.get("features.json") }
+func LoadFeatures() (map[string]map[string]int, error) {
+	return featureTable.get("features.json", func(m map[string]map[string]int) map[string]map[string]int {
+		return cloneMap(m, maps.Clone)
+	})
+}
 
 // LoadEnums returns the raw vocabulary lists. Prefer the generated typed
 // constants; this is the escape hatch for iterating a vocabulary at runtime.
-func LoadEnums() (map[string][]string, error) { return enumTable.get("enums.json") }
+func LoadEnums() (map[string][]string, error) { return enumTable.get("enums.json", cloneLists) }
+
+// ---------------------------------------------------------------------------
+// deep copies
+// ---------------------------------------------------------------------------
+//
+// Each table type has one clone; TestLoadResultsShareNothing walks the results
+// by reflection, so a field added without a line here fails it. nil stays nil
+// and an empty slice stays empty, not nil: "admits none" and "absent" differ.
+
+// cloneMap copies m, applying clone to every value.
+func cloneMap[K comparable, V any](m map[K]V, clone func(V) V) map[K]V {
+	if m == nil {
+		return nil
+	}
+	out := make(map[K]V, len(m))
+	for k, v := range m {
+		out[k] = clone(v)
+	}
+	return out
+}
+
+func cloneLists(m map[string][]string) map[string][]string {
+	return cloneMap(m, slices.Clone[[]string])
+}
+
+func cloneKeys(m map[string]SchemaKey) map[string]SchemaKey {
+	return cloneMap(m, func(k SchemaKey) SchemaKey {
+		k.Default = cloneJSON(k.Default)
+		k.Allowed = slices.Clone(k.Allowed)
+		return k
+	})
+}
+
+// cloneJSON copies a value encoding/json decoded into an any.
+func cloneJSON(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		return cloneMap(v, cloneJSON)
+	case []any:
+		if v == nil {
+			return v
+		}
+		out := make([]any, len(v))
+		for i, e := range v {
+			out[i] = cloneJSON(e)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func cloneMQTT(m MQTT) MQTT {
+	m.Abbreviations = maps.Clone(m.Abbreviations)
+	m.DeviceAbbreviations = maps.Clone(m.DeviceAbbreviations)
+	m.OriginAbbreviations = maps.Clone(m.OriginAbbreviations)
+	m.SupportedComponents = slices.Clone(m.SupportedComponents)
+	m.Platforms = cloneMap(m.Platforms, func(p PlatformSchema) PlatformSchema {
+		p.Keys = cloneKeys(p.Keys)
+		p.Variants = cloneMap(p.Variants, func(v Variant) Variant {
+			v.Keys = cloneKeys(v.Keys)
+			return v
+		})
+		return p
+	})
+	m.DeviceDiscoverySchema = cloneKeys(m.DeviceDiscoverySchema)
+	m.EntityCommonSchema = cloneKeys(m.EntityCommonSchema)
+	m.DeviceInfoSchema = cloneKeys(m.DeviceInfoSchema)
+	m.OriginInfoSchema = cloneKeys(m.OriginInfoSchema)
+	m.FeatureStrings = cloneLists(m.FeatureStrings)
+	return m
+}
+
+func cloneRelations(r Relations) Relations {
+	r.SensorDeviceClassStateClasses = cloneLists(r.SensorDeviceClassStateClasses)
+	r.SensorUnitsPrecision = maps.Clone(r.SensorUnitsPrecision)
+	if r.SensorDefaultPrecisionLimit != nil {
+		limit := *r.SensorDefaultPrecisionLimit
+		r.SensorDefaultPrecisionLimit = &limit
+	}
+	r.AmbiguousUnits = maps.Clone(r.AmbiguousUnits)
+	r.NumberDeviceClassUnits = cloneLists(r.NumberDeviceClassUnits)
+	return r
+}
+
+func cloneUnits(u Units) Units {
+	u.Enums = cloneLists(u.Enums)
+	u.Converters = cloneLists(u.Converters)
+	return u
+}
+
+func cloneSensor(s Sensor) Sensor {
+	s.DeviceClassUnits = cloneLists(s.DeviceClassUnits)
+	s.NumericDeviceClasses = slices.Clone(s.NumericDeviceClasses)
+	s.StateClasses = slices.Clone(s.StateClasses)
+	s.StateClassUnits = cloneLists(s.StateClassUnits)
+	s.ConvertibleUnits = cloneLists(s.ConvertibleUnits)
+	return s
+}
+
+func cloneIcon(i Icon) Icon {
+	i.State = maps.Clone(i.State)
+	i.Range = maps.Clone(i.Range)
+	i.StateAttributes = cloneMap(i.StateAttributes, cloneIcon)
+	return i
+}

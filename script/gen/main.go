@@ -145,16 +145,16 @@ package hacatalog
 		return nil, err
 	}
 	writeType(&b, vocab.PlatformType, vocab.PlatformDoc, consts)
-	fmt.Fprintf(&b, "// Platforms lists every MQTT-capable platform, in Home Assistant's own order.\nvar Platforms = []Platform{\n")
+	fmt.Fprintf(&b, "// Platforms lists every MQTT-capable platform, in Home Assistant's own order.\n// Each call returns a new slice: the caller may modify it.\nfunc Platforms() []Platform {\n\treturn []Platform{\n")
 	listed := map[string]bool{}
 	for _, v := range platforms {
 		if listed[v] {
 			continue
 		}
 		listed[v] = true
-		fmt.Fprintf(&b, "\t%s,\n", vocab.ConstName(vocab.PlatformType, v))
+		fmt.Fprintf(&b, "\t\t%s,\n", vocab.ConstName(vocab.PlatformType, v))
 	}
-	fmt.Fprintf(&b, "}\n\n")
+	fmt.Fprintf(&b, "\t}\n}\n\n")
 
 	var missing []string
 	for _, v := range vocab.List {
