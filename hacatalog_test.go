@@ -5,6 +5,7 @@ package hacatalog
 
 import (
 	"encoding/json"
+	"regexp"
 	"slices"
 	"testing"
 )
@@ -330,6 +331,20 @@ func TestSnapshotConstantsMatchTheData(t *testing.T) {
 	if snap.Ref != SnapshotRef {
 		t.Errorf("SnapshotRef = %q, snapshot.json says %q — stamping was skipped",
 			SnapshotRef, snap.Ref)
+	}
+}
+
+// TestSnapshotStampsAreWellFormed pins the shape of the two stamped constants:
+// Home Assistant's CalVer and a `git describe --tags` of it. The patterns are
+// script/gen's (snapshot.check), which refuses any other stamp.
+func TestSnapshotStampsAreWellFormed(t *testing.T) {
+	version := regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+((b|rc)\d+|\.dev\d+)?$`)
+	ref := regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$`)
+	if !version.MatchString(SnapshotVersion) {
+		t.Errorf("SnapshotVersion = %q, not a Home Assistant CalVer", SnapshotVersion)
+	}
+	if !ref.MatchString(SnapshotRef) {
+		t.Errorf("SnapshotRef = %q, not a git describe of a release", SnapshotRef)
 	}
 }
 

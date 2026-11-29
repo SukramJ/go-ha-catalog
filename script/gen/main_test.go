@@ -108,3 +108,40 @@ func TestUnreadableDataFails(t *testing.T) {
 		t.Error("an unknown flag exited 0")
 	}
 }
+
+// TestSnapshotStampIsChecked: gen writes the version into gen_vocab.go's
+// header, so a stamp outside the CalVer and git-describe shapes stops it.
+func TestSnapshotStampIsChecked(t *testing.T) {
+	for _, snap := range []string{
+		`{"version":"2026.10.4","ref":"2026.10.4-3-gabc1234-dirty"}`,
+		`{"version":"2026.12.0.dev0","ref":""}`,
+		`{"version":"2026.11.0b3","ref":"2026.11.0b3"}`,
+	} {
+		dir := dataCopy(t, nil)
+		writeSnapshot(t, dir, snap)
+		if code, _, _, stderr := runGen(t, dir); code != 0 {
+			t.Errorf("%s: exit %d, %s", snap, code, stderr)
+		}
+	}
+	for _, snap := range []string{
+		`{"version":"2026.10.4 x","ref":"2026.10.4"}`,
+		`{"version":"2026.10.4\nx","ref":"2026.10.4"}`,
+		`{"version":"","ref":"2026.10.4"}`,
+		`{"version":"2026.10.4","ref":"a\"b"}`,
+		`{"version":"2026.10.4","ref":"tags/2026.10.4"}`,
+		`{"version":"2026.10.4","ref":"-x"}`,
+	} {
+		dir := dataCopy(t, nil)
+		writeSnapshot(t, dir, snap)
+		if code, _, _, stderr := runGen(t, dir); code == 0 || !strings.Contains(stderr, "snapshot.json") {
+			t.Errorf("%s: exit %d, stderr %q; want a refusal", snap, code, stderr)
+		}
+	}
+}
+
+func writeSnapshot(t *testing.T, dir, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "snapshot.json"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

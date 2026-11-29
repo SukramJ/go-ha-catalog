@@ -30,6 +30,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"sukramj.dev/go-ha-catalog/script/internal/vocab"
@@ -64,6 +65,27 @@ type snapshot struct {
 	Ref     string `json:"ref"`
 }
 
+// The shapes a snapshot stamp may take: Home Assistant's CalVer (with a beta
+// or dev suffix for a checkout between releases) and what `git describe
+// --tags` prints for it ("2026.10.4", "2026.10.4-3-gabc1234", "-dirty"). The
+// same patterns are pinned for the stamped constants in hacatalog_test.go.
+var (
+	versionPattern = regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+((b|rc)\d+|\.dev\d+)?$`)
+	refPattern     = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,127}$`)
+)
+
+// check rejects a stamp outside those shapes. An empty ref is allowed: the
+// stamp then falls back to the version.
+func (s snapshot) check() error {
+	if !versionPattern.MatchString(s.Version) {
+		return fmt.Errorf("snapshot.json: version %q is not a Home Assistant CalVer", s.Version)
+	}
+	if s.Ref != "" && !refPattern.MatchString(s.Ref) {
+		return fmt.Errorf("snapshot.json: ref %q is not a git describe of a release", s.Ref)
+	}
+	return nil
+}
+
 func generate(dataDir, out string) (int, error) {
 	enums := map[string][]string{}
 	if err := readJSON(filepath.Join(dataDir, "enums.json"), &enums); err != nil {
@@ -77,6 +99,9 @@ func generate(dataDir, out string) (int, error) {
 	}
 	var snap snapshot
 	if err := readJSON(filepath.Join(dataDir, "snapshot.json"), &snap); err != nil {
+		return 0, err
+	}
+	if err := snap.check(); err != nil {
 		return 0, err
 	}
 
