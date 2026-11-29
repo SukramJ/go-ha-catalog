@@ -15,8 +15,9 @@
 //
 // Which values become constants, and their names, is defined once in
 // script/internal/vocab, which script/hadiff reads too. A vocabulary missing
-// from enums.json, or two values that map to one identifier, fail the run:
-// either would change the generated API without the diff noticing.
+// from enums.json, one in enums.json that vocab does not list, or two values
+// that map to one identifier, fail the run: each would change the generated
+// API, or leave a vocabulary without one, without the diff noticing.
 //
 // Run it through `make regenerate`, after script/extract.py.
 package main
@@ -31,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"sukramj.dev/go-ha-catalog/script/internal/vocab"
@@ -169,6 +171,16 @@ package hacatalog
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("enums.json has no %s; the generated types would vanish", strings.Join(missing, ", "))
+	}
+	var unknown []string
+	for key := range enums {
+		if !slices.ContainsFunc(vocab.List, func(v vocab.Vocab) bool { return v.Key == key }) {
+			unknown = append(unknown, key)
+		}
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		return nil, fmt.Errorf("enums.json has %s, which script/internal/vocab does not list; add a vocab.List entry or the values ship without a Go type", strings.Join(unknown, ", "))
 	}
 	return b.Bytes(), nil
 }

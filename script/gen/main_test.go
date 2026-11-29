@@ -83,6 +83,17 @@ func TestMissingVocabularyFails(t *testing.T) {
 	}
 }
 
+// TestUnknownVocabularyFails: a vocabulary the extractor added to enums.json
+// without a vocab.List entry would ship its values with no Go type and exit 0,
+// the inverse of the missing case above.
+func TestUnknownVocabularyFails(t *testing.T) {
+	dir := dataCopy(t, func(enums map[string][]string) { enums["siren_tone"] = []string{"a", "b"} })
+	code, _, _, stderr := runGen(t, dir)
+	if code == 0 || !strings.Contains(stderr, `siren_tone`) {
+		t.Errorf("gen exited %d, stderr %q; want non-zero naming siren_tone", code, stderr)
+	}
+}
+
 // TestCollisionFails: two values sharing an identifier stop the run.
 func TestCollisionFails(t *testing.T) {
 	dir := dataCopy(t, func(enums map[string][]string) {
