@@ -19,14 +19,24 @@ export CGO_ENABLED := 0
 # Path to a local home-assistant/core checkout for catalog regeneration.
 HA_CORE ?= ../core
 
+# Tool versions: the same pins as the lint job in .github/workflows/ci.yml.
+# Bump both together; Dependabot tracks neither.
+GOFUMPT_VERSION       ?= v0.11.0
+GOLANGCI_LINT_VERSION ?= v2.14.0
+
+# Packages whose Fuzz* targets the two fuzz recipes run: the generator, whose
+# output every consumer compiles.
+FUZZ_PKGS ?= ./script/gen
+FUZZTIME  ?= 5m
+
 .PHONY: help
 help: ## show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 .PHONY: setup
-setup: ## install developer tooling (gofumpt, golangci-lint)
-	$(GO) install mvdan.cc/gofumpt@latest
-	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+setup: ## install the pinned developer tooling (gofumpt, golangci-lint) into $(go env GOPATH)/bin
+	$(GO) install mvdan.cc/gofumpt@$(GOFUMPT_VERSION)
+	$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 
 .PHONY: test
 test: ## run the full test suite with race detector
@@ -56,6 +66,24 @@ fmt-check: ## fail when sources are not gofumpt-clean
 lint: ## run golangci-lint
 	$(GOLANGCI_LINT) run ./...
 
+.PHONY: fuzz-smoke
+fuzz-smoke: ## run every Fuzz target in FUZZ_PKGS for 10s each (CI smoke gate)
+	@for pkg in $(FUZZ_PKGS); do \
+	  for fn in $$($(GO) test $$pkg -list '^Fuzz' | grep '^Fuzz'); do \
+	    echo "== fuzz-smoke: $$pkg $$fn (10s) =="; \
+	    $(GO) test $$pkg -run '^$$' -fuzz "^$$fn$$" -fuzztime=10s; \
+	  done; \
+	done
+
+.PHONY: fuzz
+fuzz: ## run every Fuzz target in FUZZ_PKGS for FUZZTIME (default 5m)
+	@for pkg in $(FUZZ_PKGS); do \
+	  for fn in $$($(GO) test $$pkg -list '^Fuzz' | grep '^Fuzz'); do \
+	    echo "== fuzz: $$pkg $$fn (fuzztime=$(FUZZTIME)) =="; \
+	    $(GO) test $$pkg -run '^$$' -fuzz "^$$fn$$" -fuzztime=$(FUZZTIME); \
+	  done; \
+	done
+
 .PHONY: tidy
 tidy: ## sync go.mod
 	$(GO) mod tidy
@@ -66,6 +94,8 @@ check: vet fmt-check lint test ## the pre-commit / pre-push gate
 .PHONY: regenerate
 regenerate: ## regenerate data/ + gen_vocab.go from $(HA_CORE) and re-run the tests
 	script/regenerate.sh $(HA_CORE)
+	# The same formatter as `generate` and the CI check, whatever the script ran.
+	$(GOFUMPT) -w hacatalog.go gen_vocab.go
 	$(MAKE) --no-print-directory test
 
 .PHONY: generate
