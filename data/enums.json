@@ -150,7 +150,6 @@
     "idle",
     "playing",
     "paused",
-    "standby",
     "buffering"
   ],
   "number_device_class": [
