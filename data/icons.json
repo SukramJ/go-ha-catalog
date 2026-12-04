@@ -211,9 +211,9 @@
       }
     },
     "window": {
-      "default": "mdi:window-closed",
+      "default": "mdi:window-closed-variant",
       "state": {
-        "on": "mdi:window-open"
+        "on": "mdi:window-open-variant"
       }
     }
   },
@@ -318,11 +318,19 @@
   },
   "cover": {
     "_": {
-      "default": "mdi:window-open",
+      "default": "mdi:dock-top",
       "state": {
-        "closed": "mdi:window-closed",
+        "closed": "mdi:card",
         "closing": "mdi:arrow-down-box",
         "opening": "mdi:arrow-up-box"
+      }
+    },
+    "awning": {
+      "default": "mdi:awning",
+      "state": {
+        "closed": "mdi:awning-outline",
+        "closing": "mdi:arrow-collapse-up",
+        "opening": "mdi:arrow-expand-down"
       }
     },
     "blind": {
@@ -365,8 +373,8 @@
       "default": "mdi:gate-open",
       "state": {
         "closed": "mdi:gate",
-        "closing": "mdi:arrow-right",
-        "opening": "mdi:arrow-right"
+        "closing": "mdi:arrow-collapse-horizontal",
+        "opening": "mdi:arrow-split-vertical"
       }
     },
     "shade": {
@@ -386,9 +394,9 @@
       }
     },
     "window": {
-      "default": "mdi:window-open",
+      "default": "mdi:window-open-variant",
       "state": {
-        "closed": "mdi:window-closed",
+        "closed": "mdi:window-closed-variant",
         "closing": "mdi:arrow-down-box",
         "opening": "mdi:arrow-up-box"
       }
@@ -1052,6 +1060,11 @@
   "time": {
     "_": {
       "default": "mdi:clock"
+    }
+  },
+  "timer_list": {
+    "_": {
+      "default": "mdi:timer-outline"
     }
   },
   "todo": {
