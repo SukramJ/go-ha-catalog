@@ -11,6 +11,10 @@ Every breaking change carries a **Migration** note.
 
 ## [Unreleased]
 
+### Changed
+
+- Go 1.27.5 (`go.mod`).
+
 ### Changed (breaking)
 
 - `Platforms` is a function, `Platforms() []Platform`, returning a new slice
