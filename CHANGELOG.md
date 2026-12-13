@@ -11,9 +11,25 @@ Every breaking change carries a **Migration** note.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-13
+
 ### Changed
 
+- Home Assistant 2026.12.2: `SnapshotVersion` and `SnapshotRef` are
+  `2026.12.2` (were `2026.12.0`). 2026.12.1 and 2026.12.2 changed no
+  vocabulary: the generated constants and `data/` tables are the same as in
+  v0.6.0.
 - Go 1.27.5 (`go.mod`).
+
+## [0.6.0] - 2026-12-04
+
+### Changed (breaking)
+
+- Home Assistant 2026.12.0. `MediaPlayerStateStandby` (`"standby"`) is
+  removed with the `standby` member of the `media_player_state` list in
+  `enums.json`. **Migration:** drop the identifier.
+
+## [0.5.0] - 2026-11-29
 
 ### Changed (breaking)
 
