@@ -34,7 +34,7 @@ _, legal := keys["state_class"]
 
 rel, err := hacatalog.LoadRelations()
 rel.SensorDeviceClassStateClasses["energy"]  // ["total", "total_increasing"]
-rel.AmbiguousUnits                           // the µ → μ rewrites HA applies silently
+rel.AmbiguousUnits                           // unit spellings HA rewrites, e.g. µ → μ
 ```
 
 `light` and `infrared` do not validate directly — they dispatch to sub-schemas
@@ -57,8 +57,8 @@ schemas, icons). They are looked up rather than written, and identifiers would
 buy nothing.
 
 **Deliberately not generated**: units. Their values are symbols like `°C`,
-`µg/m³` and `W/m²`, which make poor Go identifiers — and a consumer that
-hard-codes a unit spelling is exactly the bug `AmbiguousUnits` exists to catch.
+`µg/m³` and `W/m²`, which make poor Go identifiers — and one unit may have two
+spellings, of which `AmbiguousUnits` names the one Home Assistant stores.
 
 ## Versioning
 

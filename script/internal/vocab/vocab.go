@@ -34,7 +34,7 @@ const PlatformDoc = "Platform is an MQTT-capable Home Assistant platform. It is 
 // order script/gen writes them.
 var List = []Vocab{
 	{"entity_category", "EntityCategory", "EntityCategory is Home Assistant's entity category: a hint that an entity is\nconfiguration or diagnostics rather than primary state."},
-	{"sensor_state_class", "StateClass", "StateClass tells Home Assistant how to aggregate a sensor over time. Getting\nit wrong corrupts long-term statistics irreversibly, so check it against\n[Relations.SensorDeviceClassStateClasses] rather than guessing."},
+	{"sensor_state_class", "StateClass", "StateClass tells Home Assistant which long-term statistics to record for a\nsensor: a mean, or a sum for a total. Which classes a device class admits is in\n[Relations.SensorDeviceClassStateClasses]."},
 	{"sensor_device_class", "SensorDeviceClass", "SensorDeviceClass is the device class vocabulary of the sensor platform."},
 	{"binary_sensor_device_class", "BinarySensorDeviceClass", "BinarySensorDeviceClass is the device class vocabulary of the binary_sensor platform."},
 	{"number_device_class", "NumberDeviceClass", "NumberDeviceClass is the device class vocabulary of the number platform."},
@@ -48,7 +48,7 @@ var List = []Vocab{
 	{"media_player_device_class", "MediaPlayerDeviceClass", "MediaPlayerDeviceClass is the device class vocabulary of the media_player platform."},
 	{"number_mode", "NumberMode", "NumberMode selects how Home Assistant renders a number entity."},
 	{"text_mode", "TextMode", "TextMode selects how Home Assistant renders a text entity."},
-	{"device_tracker_source_type", "SourceType", "SourceType is a device_tracker's positioning source. \"router\" is what makes a\ntracker usable for presence without any coordinates."},
+	{"device_tracker_source_type", "SourceType", "SourceType says what a device_tracker learns a device's location from."},
 	{"hvac_mode", "HVACMode", "HVACMode is a climate entity's operating mode."},
 	{"hvac_action", "HVACAction", "HVACAction is what a climate entity is currently doing, as opposed to what it\nis set to."},
 	{"color_mode", "ColorMode", "ColorMode is a light's color capability. Valid covers Home Assistant's whole\nColorMode enum, \"unknown\" included; the narrower MQTT whitelist for the json\nschema's supported_color_modes is LoadMQTT's\nPlatforms[\"light\"].Variants[\"json\"].Keys[\"supported_color_modes\"].Allowed."},

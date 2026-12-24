@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-ha-catalog Authors.
+#
 # go-ha-catalog — developer Makefile
 #
 # Tabs are required by GNU make. The whitespace rules below pin sane

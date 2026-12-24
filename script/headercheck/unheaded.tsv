@@ -1,0 +1,14 @@
+# path	work	reason
+.claude/	-	configuration of a tool
+*.md	-	a page has no head
+.gitattributes	-	a list of patterns
+.gitignore	-	a list of patterns
+AUTHORS	-	the list the heads name
+LICENSE	-	the licence text
+licenses/	-	licence texts of others, verbatim
+go.mod	-	written by the go command
+script/headercheck/*.tsv	-	a list a check reads
+data/snapshot.json	-	the version and commit the data was read at
+data/*.json	Home Assistant Core	JSON has no comments; its names, values and tables in its order, written by script/extract.py
+script/tables.txt	-	a list a script reads as it is
+script/gen/testdata/fuzz/	-	an input of a fuzz target

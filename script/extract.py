@@ -5,10 +5,9 @@
 
 Two stages, deliberately kept apart:
 
-  Stage 0  reads the JSON that Home Assistant itself generates and whose
-           freshness `hassfest` enforces in HA's own CI. No Python import of
-           `homeassistant` is needed, so this stage cannot break on an HA
-           refactor.
+  Stage 0  reads JSON files of the checkout: the two that `hassfest` generates
+           and holds current (generated/device_classes.json and sensor.json),
+           and each component's icons.json. It uses no `homeassistant` module.
 
   Stage 1  imports the `homeassistant` package and introspects it: the
            StrEnum/IntFlag vocabularies, the relational tables, and — the point
@@ -20,17 +19,17 @@ stamping of the snapshot constants.
 
 Two traps this file exists to navigate, both of which fail *silently*:
 
-  * HA 2026.x swapped voluptuous for `probatio`. ``homeassistant/__init__.py``
+  * HA 2026.9 replaced voluptuous by `probatio`. ``homeassistant/__init__.py``
     calls ``install_as_voluptuous()`` and aliases ``voluptuous`` in
     ``sys.modules``. Importing voluptuous first yields the real package, every
     ``isinstance`` check against ``vol.Schema`` fails, and every platform
     reports zero keys with no error. Hence ``import homeassistant`` happens
     before anything else touches voluptuous.
 
-  * Unit constants that moved keep living as ``_DEPRECATED_*`` objects
-    (``PERCENTAGE`` is now ``UnitOfRatio.PERCENTAGE.value``; ``ppm``/``ppb``
-    moved into ``UnitOfRatio``). Walking module globals without skipping those
-    names bakes dead constants into the catalog.
+  * Unit constants that moved stay in homeassistant/const.py as
+    ``_DEPRECATED_*`` objects (``ppm`` and ``ppb``, now in ``UnitOfRatio``).
+    Walking module globals without skipping those names puts them into the
+    catalog.
 """
 
 from __future__ import annotations
@@ -56,11 +55,10 @@ import voluptuous as vol  # this is probatio's shim, thanks to the import above
 
 UNDEFINED = object()
 
-# Every "  ! …" line below is a vocabulary the extractor could not read. Before
-# phase 0 of the 2026-11 review they were warnings, so a missing native library
-# or an upstream rename silently dropped a table and the next release removed
-# its Go type. Now each one is recorded and main() fails unless the key is
-# listed here — an empty set means every target must resolve.
+# Every "  ! …" line below is a vocabulary the extractor could not read: a
+# missing native library or an upstream rename would drop a table, and the next
+# release its Go type. So each one is recorded and main() fails unless the key
+# is listed here — an empty set means every target must resolve.
 ALLOWED_FAILURES: frozenset[str] = frozenset()
 
 FAILURES: list[str] = []
@@ -76,7 +74,7 @@ def _enum_values(cls: type[enum.Enum]) -> list[str]:
     """Member values of a StrEnum, in declaration order.
 
     Imported, never AST-parsed: HA uses `EnumWithDeprecatedMembers` metaclasses
-    and `set(EnumClass)` expressions that no reasonable parser survives.
+    and `set(EnumClass)` expressions, whose values only running them gives.
     """
     return [m.value for m in cls]
 
@@ -113,8 +111,8 @@ def _unit_strs(values: Any) -> list[str]:
 def _require(module: Any, name: str, key: str | None = None) -> Any:
     """A module symbol the catalog depends on; a missing one is a failure.
 
-    getattr with a default hid renames: the table came out empty and the next
-    release removed it. Returns None after recording the failure.
+    Without that a rename would leave the table empty, and the next release
+    would remove it. Returns None after recording the failure.
     """
     obj = getattr(module, name, None)
     if obj is None:
@@ -129,8 +127,8 @@ def _key_name(marker: Any) -> str:
 def _marker_default(marker: Any) -> Any:
     """Resolve a voluptuous/probatio marker default.
 
-    ``Marker.default`` is a factory, and its "no default" sentinel is a class,
-    not ``None`` — calling it blindly turns "unset" into a stray object.
+    ``Marker.default`` is a factory, or an instance of the class ``Undefined``
+    — not ``None`` — when the marker declares no default.
     """
     default = getattr(marker, "default", UNDEFINED)
     if default is UNDEFINED or default is None:
@@ -265,8 +263,8 @@ def collect_schema(schema: Any, out: dict[str, dict[str, Any]]) -> None:
                 }
                 # Exclusive: at most one key of the group; Inclusive: all keys
                 # of the group or none. Declarative markers like Required, so
-                # they are data (not the validate_* control flow CLAUDE.md
-                # leaves to go-hamqtt).
+                # they are data (unlike a validate_* function, whose control
+                # flow the catalog does not carry).
                 for group_kind, attr in GROUP_MARKERS.get(kind, ()):
                     group = getattr(marker, attr, None)
                     if not isinstance(group, str) or not group:
@@ -410,7 +408,7 @@ def extract_units() -> dict[str, Any]:
     """Every UnitOf* StrEnum, plus the converter unit sets.
 
     Names beginning with ``_DEPRECATED_`` are skipped: they are placeholder
-    objects for constants that moved (PERCENTAGE, ppm, ppb), not units.
+    objects for constants that moved (ppm, ppb), not units.
     """
     const = _import("homeassistant.const")
     units: dict[str, list[str]] = {}
@@ -457,15 +455,14 @@ def extract_relations() -> dict[str, Any]:
     }
     out["sensor_default_precision_limit"] = _require(sensor_const, "DEFAULT_PRECISION_LIMIT")
 
-    # AMBIGUOUS_UNITS is how Home Assistant reconciles the two Unicode spellings
-    # of a micro prefix. MQTT's sensor config validation rewrites the unit with
-    # `AMBIGUOUS_UNITS.get(unit, unit)` before it checks it against the device
-    # class (2026.10.4:components/mqtt/sensor.py:141-143, :148-155), so the
-    # legacy U+00B5 spelling is accepted and rewritten to U+03BC rather than
-    # rejected. A bridge should
-    # publish the canonical spelling — it is what Home Assistant stores — but
-    # the old one works, so a consumer reading this table must report a
-    # mismatch as an advisory, not as a reason to withhold the entity.
+    # AMBIGUOUS_UNITS maps the two Unicode spellings of a micro prefix, and
+    # "VAr" for "var", to one. MQTT's sensor config validation rewrites the unit
+    # before it checks it against the device class
+    # (2026.10.4:components/mqtt/sensor.py:141-143, :148-155), so the legacy
+    # U+00B5 spelling is accepted and rewritten to U+03BC rather than rejected.
+    # A bridge should publish the canonical spelling — it is what Home Assistant
+    # stores — but the old one works, so a consumer reading this table must
+    # report a mismatch as an advisory, not as a reason to withhold the entity.
     out["ambiguous_units"] = dict(_require(sensor_const, "AMBIGUOUS_UNITS") or {})
 
     try:
@@ -487,9 +484,9 @@ def _platform_variants(component: str, module: Any) -> tuple[dict[str, Any], str
 
     ``light`` picks one of three schemas from the payload's ``schema:`` key, and
     its sub-schemas live in sibling modules rather than on the package.
-    ``infrared`` picks one of a plain dict's schemas, also by ``schema:``
-    (``DISCOVERY_SCHEMA_MAPPING[config[CONF_SCHEMA]]`` at 2026.10,
-    ``TaggedUnion(CONF_SCHEMA, …)`` from 2026.11). The discriminator is not
+    ``infrared`` picks one of a plain dict's schemas, also by ``schema:`` (in a
+    function at 2026.10, in a ``TaggedUnion`` from 2026.11:
+    components/mqtt/infrared.py:93 at 2026.11.3). The discriminator is not
     taken on trust: every variant must require it, else the extraction fails.
     """
     variants: dict[str, Any] = {}
@@ -559,10 +556,9 @@ def extract_mqtt() -> dict[str, Any]:
             continue
 
         # Variants are checked BEFORE DISCOVERY_SCHEMA: light and infrared carry
-        # both, and their DISCOVERY_SCHEMA is only a meta-schema that validates
-        # the discriminator (`schema:` / `device_class`) before dispatching. Read
-        # in the wrong order it yields a single key and looks like a platform
-        # with almost no options.
+        # both, and their DISCOVERY_SCHEMA dispatches on `schema:`. Walking it
+        # yields that single key where a function dispatches (2026.10), and the
+        # keys of all variants in one table where a TaggedUnion does (2026.11).
         variants, discriminator = _platform_variants(component, module)
         if variants:
             platforms[component] = {"discriminator": discriminator, "variants": variants}

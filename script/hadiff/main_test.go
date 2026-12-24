@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The go-ha-catalog Authors.
+// Copyright (C) 2026 The go-ha-catalog Authors. Portions derived from Home Assistant Core, Copyright The Home Assistant Authors, Apache-2.0.
 
 package main
 
@@ -99,7 +99,7 @@ func TestRemovedConstantIsBreaking(t *testing.T) {
 	}
 }
 
-// TestChangedConstantIsBreaking is the phase-0 fuzz finding: "heat_cool"
+// TestChangedConstantIsBreaking pins a changed value: "heat_cool"
 // replaced by "heat-cool" keeps the name HVACModeHeatCool but changes its value
 // and what Valid accepts. Compared by raw value this looked like one removal
 // and one addition; compared by generated constant it is a change, and a
@@ -434,7 +434,7 @@ func TestRunTextNamesTheChange(t *testing.T) {
 	}
 }
 
-// TestKeyNamesCannotForgeReportLines guards CR-P2-sup-52: a key name from the
+// TestKeyNamesCannotForgeReportLines: a key name from the
 // extraction is data, so a newline in it must not start a new report line.
 func TestKeyNamesCannotForgeReportLines(t *testing.T) {
 	var f facts

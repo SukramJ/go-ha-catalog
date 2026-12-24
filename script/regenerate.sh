@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-ha-catalog Authors.
+#
 # Regenerate the embedded catalog from a home-assistant/core checkout.
 #
 # Usage: script/regenerate.sh <path-to-core-checkout>

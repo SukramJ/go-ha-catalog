@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-ha-catalog Authors.
+
 name: "Regenerate: on Home Assistant release"
 # Regenerates the catalog whenever Home Assistant ships a stable release and
 # opens a pull request with the result. The pull request auto-merges once the
@@ -435,7 +438,7 @@ jobs:
           echo "regeneration PR: $PR"
 
   # A failing guard stops the pipeline until a human acts; this makes sure a
-  # human hears of it (the 2026.11 stall went unnoticed for 24 days).
+  # human hears of it.
   report-failure:
     needs: [resolve, extract, build, push]
     if: failure() && github.repository_owner == 'SukramJ'

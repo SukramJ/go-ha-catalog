@@ -122,10 +122,9 @@ new keys, changed defaults, a constraint that vanished — bumps the patch.
 In v0 a breaking change is therefore not a major bump, and consumers'
 `dependabot-auto-merge` does not hold it back by itself: the gate is each
 consumer's explicit exclusion of go-ha-catalog from auto-merge, and the
-owner's approval of the tag job in the `release` environment (decision 11
-of the 2026-11 review).
+owner's approval of the tag job in the `release` environment.
 Every API break gets a line and a migration note under "Unreleased" in
-`CHANGELOG.md` in the pull request that makes it (decision 4).
+`CHANGELOG.md` in the pull request that makes it.
 
 The automatic tag judges a release with the tools of the **last release
 tag** (hadiff, `next-version.sh`), never with those of the tree it releases.
@@ -147,7 +146,7 @@ Every regeneration gets a PR, vocabulary-neutral ones included — without the
 committed stamp the poll would re-extract the same release forever.
 
 The regeneration is three jobs, because extracting runs Home Assistant's code
-and everything its `requirements.txt` pulls from PyPI (decision 13), and
+and everything its `requirements.txt` pulls from PyPI, and
 stamping runs Go and fetches modules:
 
 - `extract` holds no secret, a read-only token, no persisted credentials and
@@ -203,7 +202,7 @@ trigger neither `ci.yml` nor `codeql.yml`, so the required checks never report
 and auto-merge waits forever; and a tag it pushes does not trigger
 `release-on-tag.yml`. No workflow uses a Go cache (regeneration code runs on
 main and could seed one), and Dependabot never auto-merges a GitHub Actions or
-Docker update here (decision 9).
+Docker update here.
 
 `reproduce.yml` re-extracts weekly from the release recorded in
 `data/snapshot.json`, without privileges, and fails when a table differs from
@@ -244,8 +243,7 @@ carry a default model each; the rows below decide when a call overrides it
 | Work a test or generator checks immediately: `make generate`, `gofumpt` (never `make regenerate`: it runs Home Assistant's code and PyPI packages, so it runs in CI or `make regenerate-container`, not as an agent on the owner's machine); search and first reading of a tree whose result a stronger model or the owner reads again | **Sonnet** (the `guard` default; `impl` with `model: "sonnet"`) |
 | Mechanical inventories whose answer is a list the caller can re-grep: which files reference X, which links are dead, which entries lack a counterpart | **Haiku** (`sweep` default) |
 
-Until the owner lifts it, his rule of 2026-11-24 (decision 7 of the
-2026-11 review) runs every Fable row above on **Opus**; `hunt` is set to
+Until the owner lifts it, his rule of 2026-11-24 runs every Fable row above on **Opus**; `hunt` is set to
 `model: opus` accordingly.
 
 Sonnet never writes a claim about a Home Assistant core schema, platform or
@@ -398,6 +396,8 @@ doubling.
   // SPDX-License-Identifier: MIT
   // Copyright (C) 2026 The go-ha-catalog Authors.
   ```
+  A file with a portion of another project names it on the second line;
+  `docs/provenance.md` has the rules, `script/headercheck` the check.
 - gofumpt; `golangci-lint` v2 with the shared config copied from go-mqtt.
 - Tests are table-free, stdlib-only, whitebox, and each pins *a fact*, not an
   implementation. Prefer a test that fails loudly on a stale generation over

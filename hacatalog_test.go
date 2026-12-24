@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The go-ha-catalog Authors.
+// Copyright (C) 2026 The go-ha-catalog Authors. Portions derived from Home Assistant Core, Copyright The Home Assistant Authors, Apache-2.0.
 
 package hacatalog
 
@@ -125,10 +125,10 @@ func TestEveryPlatformHasASchema(t *testing.T) {
 		}
 		switch {
 		case len(schema.Keys) > 0:
-			// A platform with a handful of keys is a red flag: `light` and
-			// `infrared` both carry a meta-schema that only validates the
-			// discriminator, and reading that instead of the sub-schemas is a
-			// silent extraction bug. device_automation (4 keys) and tag (6)
+			// A platform with a handful of keys is a red flag: at 2026.10 the
+			// DISCOVERY_SCHEMA of `light` and `infrared` has the discriminator
+			// as its only key, and reading that instead of the sub-schemas is
+			// a silent extraction bug. device_automation (4 keys) and tag (6)
 			// are small by nature — the two supported components outside
 			// core's ENTITY_PLATFORMS (2026.10.4:components/mqtt/const.py:388-419)
 			// — and one upstream key removal there would trip this alarm for
@@ -156,9 +156,9 @@ func TestEveryPlatformHasASchema(t *testing.T) {
 }
 
 // TestDispatchingPlatforms pins the two platforms that select a sub-schema
-// instead of validating directly. They are the extractor's sharpest edge: read
-// in the wrong order they yield one key each and look plausible. Both dispatch
-// on `schema` (infrared: 2026.10.4:components/mqtt/infrared.py:76-86). Every
+// instead of validating directly. Read by their DISCOVERY_SCHEMA they would
+// yield one key each at 2026.10 and look plausible. Both dispatch on `schema`
+// (infrared: 2026.10.4:components/mqtt/infrared.py:75-86). Every
 // dispatching platform must also agree with itself: the discriminator is a key
 // of every variant, required or defaulting to a variant's name, and admits
 // every variant's name where it carries a whitelist.
@@ -377,9 +377,10 @@ func TestAbbreviationsAreInvertible(t *testing.T) {
 	}
 }
 
-// TestEnergyAdmitsTotalStateClasses pins the single relation that corrupts data
-// when wrong: an energy sensor published as `measurement` produces long-term
-// statistics Home Assistant cannot retroactively repair.
+// TestEnergyAdmitsTotalStateClasses pins the relation that decides the long-term
+// statistics of an energy sensor: Home Assistant records a sum for the two total
+// classes and a mean, minimum and maximum for `measurement`
+// (2026.12.3:components/sensor/recorder.py:66-75).
 func TestEnergyAdmitsTotalStateClasses(t *testing.T) {
 	rel, err := LoadRelations()
 	if err != nil {
@@ -601,8 +602,8 @@ func TestSchemaKeyTypesAreUsable(t *testing.T) {
 	}
 }
 
-// TestUnitEnumsAreUnitOfClasses guards trap 2 of CLAUDE.md where it actually
-// bites: the extractor keeps only module globals named UnitOf*, which is what
+// TestUnitEnumsAreUnitOfClasses pins which names of homeassistant/const.py are
+// units: the extractor keeps only module globals named UnitOf*, which is what
 // keeps the _DEPRECATED_* placeholder constants out of the catalog. Any other
 // name in units.enums means that filter stopped holding.
 func TestUnitEnumsAreUnitOfClasses(t *testing.T) {
@@ -620,7 +621,7 @@ func TestUnitEnumsAreUnitOfClasses(t *testing.T) {
 	}
 }
 
-// TestNoUnitIsAUnit guards CR-P1-data-51: Home Assistant's "no unit" (None)
+// TestNoUnitIsAUnit pins that Home Assistant's "no unit" (None)
 // survives the extraction as "" — number aqi and ph admit only it, power_factor
 // it and % (2026.10.4:components/number/const.py:539, :594, :599), and the
 // unitless converter lists it (util/unit_conversion.py:951-956).
@@ -646,10 +647,10 @@ func TestNoUnitIsAUnit(t *testing.T) {
 	}
 }
 
-// TestListWhitelistsAreExtracted guards CR-P1-data-56: a list validator
-// [In(...)] yields its whitelist (light json supported_color_modes,
-// schema_json.py:121-125; vacuum supported_features, vacuum.py:185;
-// alarm_control_panel supported_features, alarm_control_panel.py:75).
+// TestListWhitelistsAreExtracted pins that a list whose members an In validates
+// yields its whitelist, at 2026.10.4 light's json supported_color_modes
+// (components/mqtt/light/schema_json.py:121-125) and the supported_features of
+// vacuum (vacuum.py:185) and alarm_control_panel (alarm_control_panel.py:75).
 func TestListWhitelistsAreExtracted(t *testing.T) {
 	mqtt, err := LoadMQTT()
 	if err != nil {

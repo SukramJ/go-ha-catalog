@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-ha-catalog Authors.
+
 name: "Release: tag a merged regeneration"
 # Pushes the module tag once a regeneration pull request lands on main.
 #
@@ -27,7 +30,7 @@ name: "Release: tag a merged regeneration"
 #
 # The verdict, the version and the report come from the tools of the LAST
 # release tag, so the first release after a change to hadiff or
-# next-version.sh is better cut by hand (the November 2026 review's v0.5.0 is).
+# next-version.sh is cut by hand; classify refuses it.
 #
 # To cut a release the diff does not justify — re-releasing an unchanged
 # catalog, say — push the tag by hand: release-on-tag.yml treats a hand-pushed

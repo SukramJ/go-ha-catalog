@@ -11,6 +11,14 @@ Every breaking change carries a **Migration** note.
 
 ## [Unreleased]
 
+### Changed
+
+- The heads of the files name "The go-ha-catalog Authors" (`AUTHORS`), and
+  the work a file has portions of; `NOTICE.md` lists the works;
+  `docs/provenance.md` has the rules and `script/headercheck` checks them.
+- Home Assistant 2026.12.3: `SnapshotVersion` and `SnapshotRef` are `2026.12.3`
+  (were `2026.12.2`); the vocabulary is the same.
+
 ## [0.6.1] - 2026-12-13
 
 ### Changed
@@ -93,7 +101,7 @@ Every breaking change carries a **Migration** note.
   are additive.
 - hadiff calls a release breaking when a generated constant changes its
   value or a data fact disappears (a table key, a list member, a table file,
-  a `required` flip), listed in `removed_data` (review phase 0).
+  a `required` flip), listed in `removed_data`.
 
 ### Fixed
 
@@ -110,6 +118,6 @@ Every breaking change carries a **Migration** note.
 - `script/gen` fails on a vocabulary in `enums.json` that
   `script/internal/vocab` does not list, instead of shipping it without a Go
   type; it already failed on a missing one and on two values mapping to one
-  identifier (review phase 0).
+  identifier.
 - The `AmbiguousUnits` documentation cites the MQTT rewrite that makes the
   legacy micro sign an advisory, not a refusal.
