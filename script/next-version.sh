@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-ha-catalog Authors.
+#
 # Print the next module tag for a catalog regeneration.
 #
 # Usage: script/next-version.sh <bump>      bump ∈ {major, minor, none}
@@ -12,7 +15,7 @@
 # without changing the import path (v2 requires a `/v2` module-path suffix), so
 # an automatic major bump would rewrite every consumer's imports over a single
 # removed device class. In v0.x, SemVer already promises no compatibility, and
-# consumers pin exact versions per ADR 0050's fan-out rule — so the mapping is:
+# a go.mod names an exact version — so the mapping is:
 #
 #   hadiff "major" (breaking)    -> minor bump   v0.2.3 -> v0.3.0
 #   hadiff "minor" (additive)    -> patch bump   v0.2.3 -> v0.2.4

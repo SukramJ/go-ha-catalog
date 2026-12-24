@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 go-ha-catalog authors.
+// Copyright (C) 2026 The go-ha-catalog Authors.
 
 // Package hacatalog embeds the Home Assistant MQTT-discovery vocabulary,
 // extracted from a home-assistant/core checkout.
@@ -8,8 +8,8 @@
 // tables as decoded Go values and the vocabularies as typed constants; it does
 // not decide which device class suits a parameter, does not validate a payload
 // and does not build a topic. That semantics belongs in the consumer — see
-// go-hamqtt. Resist adding resolution logic here: ten consumers pin this module
-// and each needs a different policy on top of the same facts.
+// go-hamqtt. Resolution logic has no place here: each consumer puts its own
+// policy on top of the same facts.
 //
 // The catalog tracks Home Assistant's monthly CalVer through [SnapshotVersion],
 // while the module itself is tagged SemVer. The two are deliberately decoupled:
@@ -74,9 +74,8 @@ type SchemaKey struct {
 	// Default is the schema's default, or nil when the marker declares none.
 	Default any `json:"default,omitempty"`
 	// Allowed is the value whitelist when the validator is a vol.In(...);
-	// nil means the schema does not constrain the value. Note that most HA
-	// mode lists (hvac modes, fan modes) are deliberately unconstrained at the
-	// schema level and only checked at entity setup.
+	// nil means the schema does not constrain the value: most lists of modes
+	// (climate's modes and fan_modes) have none.
 	//
 	// The values are in string form whatever Type says, sorted as strings:
 	// `qos` carries ["0","1","2"] (Type "int"), climate's `precision`
@@ -145,7 +144,8 @@ type MQTT struct {
 	Platforms map[string]PlatformSchema `json:"platforms"`
 
 	// DeviceDiscoverySchema is the device-based bundle published at
-	// <prefix>/device/<node_id>/config.
+	// <prefix>/device/[<node_id>/]<object_id>/config
+	// (2026.12.3:components/mqtt/discovery.py:75-78).
 	DeviceDiscoverySchema map[string]SchemaKey `json:"device_discovery_schema"`
 	// DeviceDiscoveryRequiredOneOf lists groups of DeviceDiscoverySchema keys:
 	// of each inner list Home Assistant requires at least one key in a
@@ -180,25 +180,27 @@ type MQTT struct {
 
 // Relations holds the cross-field tables: which state classes a device class
 // admits, the default display precision per device class, and the unit
-// normalisation Home Assistant applies behind the caller's back.
+// spellings Home Assistant rewrites.
 type Relations struct {
 	// SensorDeviceClassStateClasses maps a sensor device class to the state
 	// classes it admits. An empty slice means the device class admits none.
 	SensorDeviceClassStateClasses map[string][]string `json:"sensor_device_class_state_classes"`
-	// SensorUnitsPrecision is the default display precision per device class.
+	// SensorUnitsPrecision is, per device class, one unit and the default
+	// display precision in it.
 	SensorUnitsPrecision map[string]UnitPrecision `json:"sensor_units_precision"`
-	// SensorDefaultPrecisionLimit is the fallback when no device class matches.
+	// SensorDefaultPrecisionLimit is how many decimals a sensor in another
+	// unit may show beyond its device class's SensorUnitsPrecision
+	// (2026.12.3:components/sensor/entity.py:790-811).
 	SensorDefaultPrecisionLimit *int `json:"sensor_default_precision_limit"`
-	// AmbiguousUnits maps a unit spelling Home Assistant silently rewrites to
-	// the canonical form it rewrites it to — most importantly the legacy micro
-	// sign U+00B5 to U+03BC.
+	// AmbiguousUnits maps a unit spelling Home Assistant rewrites to the
+	// canonical form it rewrites it to: the legacy micro sign U+00B5 to
+	// U+03BC, and "VAr" in a unit ("kVAr", "VArh") to "var".
 	//
 	// Emit the canonical form: it is what Home Assistant stores, so the two
-	// planes agree without a translation step. But MQTT rewrites a payload's
-	// unit with `AMBIGUOUS_UNITS.get(unit, unit)` before it validates it
-	// (2026.10.4:components/mqtt/sensor.py:141-143), which means the legacy
-	// spelling is accepted, not rejected — so a mismatch is an advisory, never
-	// a reason to withhold the entity.
+	// planes agree without a translation step. MQTT rewrites a payload's unit
+	// before it validates it (2026.10.4:components/mqtt/sensor.py:141-143), so
+	// the other spelling is accepted: a mismatch is an advisory, never a
+	// reason to withhold the entity.
 	AmbiguousUnits map[string]string `json:"ambiguous_units"`
 	// NumberDeviceClassUnits is the number platform's device class to unit map.
 	// A unit "" means "no unit" (Home Assistant's None): aqi admits only that,
@@ -207,8 +209,8 @@ type Relations struct {
 	NumberDeviceClassUnits map[string][]string `json:"number_device_class_units"`
 }
 
-// UnitPrecision is a device class's canonical unit and its default display
-// precision.
+// UnitPrecision is one unit of a device class and the default display precision
+// in that unit.
 type UnitPrecision struct {
 	Unit      string `json:"unit"`
 	Precision int    `json:"precision"`
@@ -323,9 +325,9 @@ func LoadIcons() (map[string]map[string]Icon, error) {
 }
 
 // LoadFeatures returns the entity feature bitmasks, keyed platform then feature
-// name. MQTT does not transmit these — it infers supported features from topic
-// presence — but a consumer projecting a device model onto MQTT still needs to
-// know which capabilities exist.
+// name. A discovery payload does not carry these: Home Assistant infers the
+// features from topic presence, or from names (MQTT.FeatureStrings). A consumer
+// projecting a device model onto MQTT still needs to know which exist.
 func LoadFeatures() (map[string]map[string]int, error) {
 	return featureTable.get("features.json", func(m map[string]map[string]int) map[string]map[string]int {
 		return cloneMap(m, maps.Clone)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 go-ha-catalog authors.
+// Copyright (C) 2026 The go-ha-catalog Authors. Portions derived from Home Assistant Core, Copyright The Home Assistant Authors, Apache-2.0.
 
 package main
 
@@ -60,9 +60,10 @@ func wantVerdict(t *testing.T, res result, verdict, bump string) {
 	}
 }
 
-// TestIdenticalSnapshots is the case that must produce no release at all: Home
-// Assistant ships many patch releases that never touch the vocabulary, and a
-// tag for each of them is exactly the noise the diff exists to prevent.
+// TestIdenticalSnapshots is the case that must produce no release at all: a
+// patch release of Home Assistant may leave the vocabulary as it is
+// (2026.12.1 to 2026.12.3 did), and a tag for each of them is the noise the
+// diff exists to prevent.
 func TestIdenticalSnapshots(t *testing.T) {
 	enums := map[string][]string{"sensor_device_class": {"energy", "power"}}
 	a := write(t, []string{"sensor", "switch"}, enums, `{"k":1}`)
@@ -83,7 +84,7 @@ func TestCommittedCatalogIsIdenticalToItself(t *testing.T) {
 }
 
 // TestRemovedConstantIsBreaking: a value that became a Go constant is gone,
-// which is a compile error in every consumer.
+// which is a compile error in a consumer that uses it.
 func TestRemovedConstantIsBreaking(t *testing.T) {
 	a := write(t, []string{"sensor", "switch"},
 		map[string][]string{"sensor_device_class": {"energy", "power"}}, `{}`)
@@ -99,7 +100,7 @@ func TestRemovedConstantIsBreaking(t *testing.T) {
 	}
 }
 
-// TestChangedConstantIsBreaking is the phase-0 fuzz finding: "heat_cool"
+// TestChangedConstantIsBreaking pins a changed value: "heat_cool"
 // replaced by "heat-cool" keeps the name HVACModeHeatCool but changes its value
 // and what Valid accepts. Compared by raw value this looked like one removal
 // and one addition; compared by generated constant it is a change, and a
@@ -157,9 +158,10 @@ func TestTableChangeWithoutVocabularyChange(t *testing.T) {
 	}
 }
 
-// TestRemovedSchemaKeyIsBreaking: a discovery-schema key that vanished makes
-// payloads Home Assistant accepted yesterday invalid today, without any Go
-// constant changing.
+// TestRemovedSchemaKeyIsBreaking: a discovery-schema key that vanished no
+// longer has an effect in a payload
+// (2026.12.3:components/mqtt/sensor.py:168-169), without any Go constant
+// changing.
 func TestRemovedSchemaKeyIsBreaking(t *testing.T) {
 	enums := map[string][]string{}
 	a := write(t, nil, enums, `{"schema":{"sensor":{"keys":{"state_topic":{},"expire_after":{}}}}}`)
@@ -434,7 +436,7 @@ func TestRunTextNamesTheChange(t *testing.T) {
 	}
 }
 
-// TestKeyNamesCannotForgeReportLines guards CR-P2-sup-52: a key name from the
+// TestKeyNamesCannotForgeReportLines: a key name from the
 // extraction is data, so a newline in it must not start a new report line.
 func TestKeyNamesCannotForgeReportLines(t *testing.T) {
 	var f facts

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Copyright (C) 2026 go-ha-catalog authors.
+# Copyright (C) 2026 The go-ha-catalog Authors.
 #
 # Turn an extracted data/ into the committed Go side: regenerate the typed
 # vocabularies and stamp SnapshotVersion / SnapshotRef in hacatalog.go.
 #
 # Usage: script/stamp.sh
 #
-# This is the half of a regeneration that never runs Home Assistant's code, so
-# the publishing job of regenerate-on-ha-release.yml runs it from main's tree
-# over the data/ the unprivileged extract job uploaded. Everything read from
+# This is the half of a regeneration that never runs Home Assistant's code: the
+# build job of regenerate-on-ha-release.yml runs it from main's tree over the
+# data/ the extract job uploaded. Everything read from
 # data/snapshot.json is validated before it reaches Go source.
 set -euo pipefail
 

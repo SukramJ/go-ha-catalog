@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Copyright (C) 2026 go-ha-catalog authors.
+# Copyright (C) 2026 The go-ha-catalog Authors.
 #
 # Take an untrusted extraction into data/: exactly the tables named in
 # script/tables.txt, as flat regular files, with a snapshot.json that names

@@ -1,7 +1,10 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-ha-catalog Authors.
+
 # GitHub Actions CI for go-ha-catalog.
 #
 # Jobs: lint (go vet + gofumpt + golangci-lint + codegen), test (race
-# detector across the OS triplet consumers build on), fuzz (10 s per fuzz
+# detector on Linux, macOS and Windows), fuzz (10 s per fuzz
 # target, `make fuzz-smoke`) and vuln (govulncheck). The catalog itself is committed,
 # so CI never needs Python or a Home Assistant checkout — regeneration is a
 # separate, scheduled workflow.

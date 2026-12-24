@@ -13,7 +13,7 @@ semantics belongs in the consumer — see
 [go-hamqtt](https://github.com/SukramJ/go-hamqtt).
 
 Zero dependencies. The catalog is generated from a `home-assistant/core`
-checkout and checked daily against every stable Home Assistant release; a
+checkout and checked daily against the latest stable Home Assistant release; a
 regeneration becomes a pull request and, when the catalog changed, a release
 after the owner approves it — `SnapshotVersion` says which Home Assistant
 release a tag carries.
@@ -34,7 +34,7 @@ _, legal := keys["state_class"]
 
 rel, err := hacatalog.LoadRelations()
 rel.SensorDeviceClassStateClasses["energy"]  // ["total", "total_increasing"]
-rel.AmbiguousUnits                           // the µ → μ rewrites HA applies silently
+rel.AmbiguousUnits                           // unit spellings HA rewrites, e.g. µ → μ
 ```
 
 `light` and `infrared` do not validate directly — they dispatch to sub-schemas
@@ -57,8 +57,8 @@ schemas, icons). They are looked up rather than written, and identifiers would
 buy nothing.
 
 **Deliberately not generated**: units. Their values are symbols like `°C`,
-`µg/m³` and `W/m²`, which make poor Go identifiers — and a consumer that
-hard-codes a unit spelling is exactly the bug `AmbiguousUnits` exists to catch.
+`µg/m³` and `W/m²`, which make poor Go identifiers — and one unit may have two
+spellings, of which `AmbiguousUnits` names the one Home Assistant stores.
 
 ## Versioning
 
@@ -74,8 +74,8 @@ Two decoupled schemes, as in
   `*required_one_of` list appearing or changing unless it is or becomes
   empty) — bumps the minor (`v0.4.0` → `v0.5.0`); an additive change — new
   constants, new keys, changed defaults, a constraint that vanished — bumps
-  the patch. Consumers therefore exclude go-ha-catalog from Dependabot
-  auto-merge rather than rely on a major bump.
+  the patch. So exclude go-ha-catalog from an auto-merge of Dependabot's
+  patch and minor updates rather than rely on a major bump.
 - `SnapshotVersion` is Home Assistant's **CalVer** (`2026.9.1`) — an upstream
   CalVer can never be a Go major version. `SnapshotRef` records the exact
   checkout, so a catalog cut from a commit past a release tag is
@@ -88,8 +88,8 @@ daily and regenerates on a new stable tag, pinned to its commit. Home
 Assistant's code runs in a job without any secret; a separate job turns the
 extracted tables into the Go side and opens a pull request that may touch
 only the generated files. A release follows **only when the catalog actually
-changed** — Home Assistant ships many patch releases that never touch the
-vocabulary — and only after the owner approves it. A failing regeneration
+changed** — a patch release may leave the vocabulary as it is, as 2026.12.1 to
+2026.12.3 did — and only after the owner approves it. A failing regeneration
 opens an issue. A weekly job checks that the committed tables reproduce from
 the release they name.
 
@@ -107,8 +107,9 @@ installs its `requirements.txt` into a container volume keyed by the core
 commit, extracts with the network off and with nothing of yours mounted but
 the extractor and an empty output directory, then takes the tables through the
 same checks as the workflow and stamps and tests on the host. The first run is
-slow. `make regenerate HA_CORE=…` does the same on the host with your rights
-and refuses unless `ALLOW_HOST_REGEN=1` (throwaway environments only).
+slow. `make regenerate HA_CORE=…` extracts from that checkout on the host, with
+your rights and the network on, and refuses unless `ALLOW_HOST_REGEN=1`
+(throwaway environments only).
 
 ## Development
 

@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-ha-catalog Authors.
+#
 # Regenerate the embedded catalog from a home-assistant/core checkout.
 #
 # Usage: script/regenerate.sh <path-to-core-checkout>
@@ -14,9 +17,9 @@
 # container or VM without your credentials).
 #
 # Home Assistant is imported from the checkout rather than installed from PyPI:
-# the checkout is what `git describe` can identify, and SnapshotRef exists
-# precisely so a catalog cut from a beta is distinguishable from one cut from
-# the matching release.
+# the checkout is what `git describe` can identify, and SnapshotRef
+# exists so a catalog cut from another commit is distinguishable from one cut
+# from the release tag.
 set -euo pipefail
 
 CORE="${1:?usage: script/regenerate.sh <path-to-home-assistant/core checkout>}"
@@ -30,7 +33,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # One venv per core commit (or version, for an export without .git): a venv
 # reused across releases keeps packages core dropped, and the probatio trap of
 # extract.py depends on what is importable.
-KEY="$(git -C "$CORE" rev-parse --show-toplevel 2>/dev/null)"
+KEY="$(git -C "$CORE" rev-parse --show-toplevel 2>/dev/null || true)"
 if [ "$KEY" = "$CORE" ]; then
 	KEY="$(git -C "$CORE" rev-parse --short=12 HEAD)"
 else

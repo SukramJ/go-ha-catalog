@@ -11,6 +11,16 @@ Every breaking change carries a **Migration** note.
 
 ## [Unreleased]
 
+### Changed
+
+- The heads of the files name "The go-ha-catalog Authors" (`AUTHORS`), and
+  the work a file has portions of; `NOTICE.md` lists the works;
+  `docs/provenance.md` has the rules and `script/headercheck` checks them.
+- Home Assistant 2026.12.3: `SnapshotVersion` and `SnapshotRef` are `2026.12.3`
+  (were `2026.12.2`); the vocabulary is the same.
+- `script/regenerate.sh` accepts a core export outside any git tree; it stopped
+  there before it read the version.
+
 ## [0.6.1] - 2026-12-13
 
 ### Changed
@@ -50,7 +60,8 @@ Every breaking change carries a **Migration** note.
   (`2026.10.4`) and a ref of at most 64 characters, as `script/extract.py`
   and `script/stamp.sh` already did; beta, rc and dev stamps are refused.
   **Migration:** none for consumers; the module only ever shipped stable
-  stamps.
+  versions. (Corrected 2026-12-24: it said "stamps"; the `SnapshotRef` of
+  v0.1.0 to v0.2.1 counts from a beta tag, `2026.9.0b9-31-g76ca483aec0`.)
 - "No unit" is a member of the unit lists, spelled `""`:
   `Relations.NumberDeviceClassUnits` has `aqi` and `ph` as `[""]` (was `[]`,
   which read as "nothing listed" and now means "unitless only") and
@@ -93,7 +104,7 @@ Every breaking change carries a **Migration** note.
   are additive.
 - hadiff calls a release breaking when a generated constant changes its
   value or a data fact disappears (a table key, a list member, a table file,
-  a `required` flip), listed in `removed_data` (review phase 0).
+  a `required` flip), listed in `removed_data`.
 
 ### Fixed
 
@@ -110,6 +121,6 @@ Every breaking change carries a **Migration** note.
 - `script/gen` fails on a vocabulary in `enums.json` that
   `script/internal/vocab` does not list, instead of shipping it without a Go
   type; it already failed on a missing one and on two values mapping to one
-  identifier (review phase 0).
+  identifier.
 - The `AmbiguousUnits` documentation cites the MQTT rewrite that makes the
   legacy micro sign an advisory, not a refusal.

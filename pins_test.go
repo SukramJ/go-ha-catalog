@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 go-ha-catalog authors.
+// Copyright (C) 2026 The go-ha-catalog Authors.
 
 package hacatalog
 
@@ -15,8 +15,8 @@ import (
 // TestGofumptHasOnePin pins the formatter version to one place, the Makefile's
 // GOFUMPT_VERSION, in the exact shape script/stamp.sh reads with sed. A second
 // literal pin (a script or workflow running gofumpt@vX itself) drifts on the
-// next bump: the regeneration's build job then formats with another gofumpt than ci.yml's
-// codegen check, and every regeneration pull request fails the lint check.
+// next bump: the regeneration's build job then formats with another gofumpt than
+// ci.yml's codegen check, which fails where the two differ.
 func TestGofumptHasOnePin(t *testing.T) {
 	raw, err := os.ReadFile("Makefile")
 	if err != nil {
@@ -30,8 +30,8 @@ func TestGofumptHasOnePin(t *testing.T) {
 	}
 
 	// The places a pin can live: the root files, the scripts, the workflows
-	// and the agent definitions. Not the whole tree: review notes may name
-	// old pins, and untracked work directories (a core checkout) are not ours.
+	// and the agent definitions. Not the whole tree: untracked work directories
+	// (a core checkout) are not ours.
 	literal := regexp.MustCompile(`gofumpt@v\d`)
 	check := func(path string) {
 		content, err := os.ReadFile(path) // #nosec G304 -- a file of this repository.
@@ -70,9 +70,9 @@ func TestGofumptHasOnePin(t *testing.T) {
 	}
 }
 
-// TestStampOnlyPatternBites guards CR-P2-sup-35/-58: the pattern both
+// TestStampOnlyPatternBites pins the pattern both
 // workflows use to let a regeneration change hacatalog.go only in its two
-// stamp lines must match those lines and nothing else.
+// stamp lines: it matches those lines and nothing else.
 func TestStampOnlyPatternBites(t *testing.T) {
 	for _, wf := range []string{".github/workflows/regenerate-on-ha-release.yml", ".github/workflows/tag-on-regen-merge.yml"} {
 		raw, err := os.ReadFile(wf) // #nosec G304 -- a file of this repository.
