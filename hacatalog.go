@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 go-ha-catalog authors.
+// Copyright (C) 2026 The go-ha-catalog Authors.
 
 // Package hacatalog embeds the Home Assistant MQTT-discovery vocabulary,
 // extracted from a home-assistant/core checkout.

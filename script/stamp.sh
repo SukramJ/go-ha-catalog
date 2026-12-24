@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Copyright (C) 2026 go-ha-catalog authors.
+# Copyright (C) 2026 The go-ha-catalog Authors.
 #
 # Turn an extracted data/ into the committed Go side: regenerate the typed
 # vocabularies and stamp SnapshotVersion / SnapshotRef in hacatalog.go.

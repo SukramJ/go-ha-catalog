@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Copyright (C) 2026 go-ha-catalog authors.
+# Copyright (C) 2026 The go-ha-catalog Authors.
 #
 # Regenerate data/ locally with Home Assistant's code and its PyPI packages
 # confined to a container, as the workflow confines them to a job without

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 go-ha-catalog authors.
+// Copyright (C) 2026 The go-ha-catalog Authors.
 
 // Package vocab is the one definition of which catalog values become Go
 // constants and what those constants are called. script/gen writes them and

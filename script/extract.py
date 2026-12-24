@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-# Copyright (C) 2026 go-ha-catalog authors.
+# Copyright (C) 2026 The go-ha-catalog Authors.
 """Extract the Home Assistant MQTT-discovery vocabulary into JSON artifacts.
 
 Two stages, deliberately kept apart:

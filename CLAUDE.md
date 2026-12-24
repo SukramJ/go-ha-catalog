@@ -396,7 +396,7 @@ doubling.
 - Every `.go` file starts with:
   ```go
   // SPDX-License-Identifier: MIT
-  // Copyright (C) 2026 go-ha-catalog authors.
+  // Copyright (C) 2026 The go-ha-catalog Authors.
   ```
 - gofumpt; `golangci-lint` v2 with the shared config copied from go-mqtt.
 - Tests are table-free, stdlib-only, whitebox, and each pins *a fact*, not an
