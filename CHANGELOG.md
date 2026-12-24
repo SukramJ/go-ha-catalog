@@ -11,6 +11,8 @@ Every breaking change carries a **Migration** note.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-24
+
 ### Changed
 
 - The heads of the files name "The go-ha-catalog Authors" (`AUTHORS`), and
