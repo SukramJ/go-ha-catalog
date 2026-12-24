@@ -64,8 +64,8 @@ jobs:
           persist-credentials: false
 
       # An annotated tag from tag-on-regen-merge.yml carries the hadiff
-      # report in its message; a lightweight, hand-pushed tag has none and the
-      # body is just the snapshot line.
+      # report in its message; for a lightweight, hand-pushed tag git
+      # gives the body of the commit's message instead.
       - name: Compose release body
         run: |
           set -euo pipefail

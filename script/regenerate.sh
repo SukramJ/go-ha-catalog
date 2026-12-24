@@ -33,7 +33,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # One venv per core commit (or version, for an export without .git): a venv
 # reused across releases keeps packages core dropped, and the probatio trap of
 # extract.py depends on what is importable.
-KEY="$(git -C "$CORE" rev-parse --show-toplevel 2>/dev/null)"
+KEY="$(git -C "$CORE" rev-parse --show-toplevel 2>/dev/null || true)"
 if [ "$KEY" = "$CORE" ]; then
 	KEY="$(git -C "$CORE" rev-parse --short=12 HEAD)"
 else

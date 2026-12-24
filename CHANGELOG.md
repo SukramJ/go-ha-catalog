@@ -18,6 +18,8 @@ Every breaking change carries a **Migration** note.
   `docs/provenance.md` has the rules and `script/headercheck` checks them.
 - Home Assistant 2026.12.3: `SnapshotVersion` and `SnapshotRef` are `2026.12.3`
   (were `2026.12.2`); the vocabulary is the same.
+- `script/regenerate.sh` accepts a core export outside any git tree; it stopped
+  there before it read the version.
 
 ## [0.6.1] - 2026-12-13
 
