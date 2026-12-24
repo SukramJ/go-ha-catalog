@@ -62,7 +62,7 @@ var List = []Vocab{
 	{"media_player_state", "MediaPlayerState", "MediaPlayerState is a media player's reported state."},
 }
 
-// initialisms Go style wants fully upper-cased inside an identifier.
+// initialisms maps a part of a value to its spelling inside an identifier.
 var initialisms = map[string]string{
 	"aqi": "AQI", "co": "CO", "co2": "CO2", "cpu": "CPU", "gps": "GPS",
 	"hvac": "HVAC", "id": "ID", "ip": "IP", "no": "NO", "no2": "NO2",

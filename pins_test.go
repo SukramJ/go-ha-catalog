@@ -15,8 +15,8 @@ import (
 // TestGofumptHasOnePin pins the formatter version to one place, the Makefile's
 // GOFUMPT_VERSION, in the exact shape script/stamp.sh reads with sed. A second
 // literal pin (a script or workflow running gofumpt@vX itself) drifts on the
-// next bump: the regeneration's build job then formats with another gofumpt than ci.yml's
-// codegen check, and every regeneration pull request fails the lint check.
+// next bump: the regeneration's build job then formats with another gofumpt than
+// ci.yml's codegen check, which fails where the two differ.
 func TestGofumptHasOnePin(t *testing.T) {
 	raw, err := os.ReadFile("Makefile")
 	if err != nil {

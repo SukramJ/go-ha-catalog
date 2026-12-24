@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 The go-ha-catalog Authors.
+// Copyright (C) 2026 The go-ha-catalog Authors. Portions derived from Home Assistant Core, Copyright The Home Assistant Authors, Apache-2.0.
 
 package main
 
@@ -126,7 +126,7 @@ func collides(t *testing.T, err error, name string, vals []string) {
 
 // FuzzWriteType pins that whatever values the extractor writes into
 // enums.json, script/gen either refuses them with a real identifier collision
-// or emits Go that compiles, declares each constant once as an exported
+// or emits Go that parses, declares each constant once as an exported
 // identifier, lists exactly the declared constants as valid, and keeps every
 // value.
 func FuzzWriteType(f *testing.F) {
@@ -167,8 +167,8 @@ func FuzzWriteType(f *testing.F) {
 }
 
 // FuzzAdditiveKeepsConstants pins the contract between script/gen and
-// script/hadiff: hadiff calls a regeneration "additive" when no value
-// disappeared from a vocabulary. That is only safe if every constant the old
+// script/hadiff: values added to a vocabulary are "additive" to
+// hadiff. That is only safe if every constant the old
 // catalog declared still exists in the new one with the same value — otherwise
 // a patch release silently changes what a constant means or what Valid
 // accepts. Where an added value would collide with an old one, the generator

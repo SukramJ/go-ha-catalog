@@ -6,7 +6,7 @@ name: Dependabot auto-merge
 # Auto-merge for a Dependabot patch or minor update of a Go module outside the
 # family, once the required checks pass.
 # Never for a GitHub Actions update: the regeneration and tag workflows hold
-# the App key, so an action they run is reviewed by the owner. Never for a
+# the Apps' keys, so an action they run is reviewed by the owner. Never for a
 # major update, never for a module under thingfabric.dev/ or sukramj.dev/,
 # never for a grouped update that contains one. Everything else waits for the
 # owner's review.

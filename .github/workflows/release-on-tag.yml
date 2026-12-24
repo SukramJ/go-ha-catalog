@@ -8,7 +8,7 @@ name: "Release: Create from Tag"
 #
 # tag-on-regen-merge.yml (the release App, after the owner's approval) pushes
 # its tags through this same path, so a hand-pushed tag and an automatic one
-# produce identical releases.
+# are released the same way.
 # yamllint disable-line rule:truthy
 on:
   push:
@@ -25,8 +25,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The tagged tree's tests run with a read-only token; only the last job,
-  # which runs nothing but git and gh, can write.
+  # The tagged tree's tests run with a read-only token; only
+  # create_release, which runs nothing but git and gh, can write contents.
   verify:
     if: github.repository_owner == 'SukramJ'
     name: Verify ${{ github.ref_name }}
@@ -63,7 +63,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # An annotated tag from the regeneration workflow carries the hadiff
+      # An annotated tag from tag-on-regen-merge.yml carries the hadiff
       # report in its message; a lightweight, hand-pushed tag has none and the
       # body is just the snapshot line.
       - name: Compose release body
@@ -84,8 +84,8 @@ jobs:
           } > "$RUNNER_TEMP/release-body.md"
           cat "$RUNNER_TEMP/release-body.md"
 
-      # gh, not a third-party action, so the only code holding the write
-      # token is GitHub's own CLI.
+      # gh, not a third-party action, so only GitHub's own code holds the
+      # write token.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}

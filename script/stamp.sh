@@ -7,9 +7,9 @@
 #
 # Usage: script/stamp.sh
 #
-# This is the half of a regeneration that never runs Home Assistant's code, so
-# the publishing job of regenerate-on-ha-release.yml runs it from main's tree
-# over the data/ the unprivileged extract job uploaded. Everything read from
+# This is the half of a regeneration that never runs Home Assistant's code: the
+# build job of regenerate-on-ha-release.yml runs it from main's tree over the
+# data/ the extract job uploaded. Everything read from
 # data/snapshot.json is validated before it reaches Go source.
 set -euo pipefail
 

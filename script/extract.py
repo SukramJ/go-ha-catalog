@@ -17,19 +17,18 @@ Two stages, deliberately kept apart:
 Run it through ``script/regenerate.sh``; that script owns the venv and the
 stamping of the snapshot constants.
 
-Two traps this file exists to navigate, both of which fail *silently*:
+Two traps this file navigates:
 
   * HA 2026.9 replaced voluptuous by `probatio`. ``homeassistant/__init__.py``
     calls ``install_as_voluptuous()`` and aliases ``voluptuous`` in
     ``sys.modules``. Importing voluptuous first yields the real package, every
     ``isinstance`` check against ``vol.Schema`` fails, and every platform
-    reports zero keys with no error. Hence ``import homeassistant`` happens
+    table comes out empty. Hence ``import homeassistant`` happens
     before anything else touches voluptuous.
 
   * Unit constants that moved stay in homeassistant/const.py as
     ``_DEPRECATED_*`` objects (``ppm`` and ``ppb``, now in ``UnitOfRatio``).
-    Walking module globals without skipping those names puts them into the
-    catalog.
+    So only the module globals named ``UnitOf*`` are taken as units.
 """
 
 from __future__ import annotations
@@ -178,7 +177,7 @@ def _allowed_values(validator: Any) -> list[str] | None:
 # accepts. It exists because JSON cannot tell 1 from 1.0: a consumer generating
 # typed structs from this catalog would otherwise have to guess whether
 # `min_temp` is an integer or a float, and guessing wrong is how a discovery
-# payload ends up with a key Home Assistant rejects.
+# payload ends up with a value Home Assistant rejects.
 _TYPE_BY_NAME = {
     "boolean": "bool",
     "positive_int": "int",
@@ -203,7 +202,7 @@ def _value_type(validator: Any, depth: int = 0) -> str | None:
     """Name the JSON type a validator accepts: bool, int, float, list or str.
 
     Returns None when the validator says nothing useful (a bare `vol.Range`,
-    a whitelist, a custom callable) — the consumer then falls back to its own
+    a whitelist, a callable without such a return type) — the consumer then falls back to its own
     default rather than being told something wrong.
     """
     if depth > 6:
@@ -222,7 +221,7 @@ def _value_type(validator: Any, depth: int = 0) -> str | None:
     if name in _TYPE_BY_NAME:
         return _TYPE_BY_NAME[name]
     # vol.All / vol.Any wrap the validator that actually names the type; the
-    # first that does wins, which is why ensure_list must precede [cv.string].
+    # first that does wins.
     for sub in getattr(validator, "validators", ()) or ():
         found = _value_type(sub, depth + 1)
         if found:
@@ -249,7 +248,7 @@ def collect_schema(schema: Any, out: dict[str, dict[str, Any]]) -> None:
     """Walk a (probatio) schema recursively, collecting its top-level keys.
 
     Handles the `.extend()` chains and the `vol.All(schema, validate_fn)`
-    wrappers every MQTT platform uses.
+    wrappers the MQTT platforms use.
     """
     if isinstance(schema, vol.Schema):
         inner = getattr(schema, "schema", None)
@@ -407,8 +406,8 @@ def extract_features() -> dict[str, dict[str, int]]:
 def extract_units() -> dict[str, Any]:
     """Every UnitOf* StrEnum, plus the converter unit sets.
 
-    Names beginning with ``_DEPRECATED_`` are skipped: they are placeholder
-    objects for constants that moved (ppm, ppb), not units.
+    A ``_DEPRECATED_*`` name is a placeholder for a constant that moved (ppm,
+    ppb), not a unit.
     """
     const = _import("homeassistant.const")
     units: dict[str, list[str]] = {}
@@ -456,7 +455,7 @@ def extract_relations() -> dict[str, Any]:
     out["sensor_default_precision_limit"] = _require(sensor_const, "DEFAULT_PRECISION_LIMIT")
 
     # AMBIGUOUS_UNITS maps the two Unicode spellings of a micro prefix, and
-    # "VAr" for "var", to one. MQTT's sensor config validation rewrites the unit
+    # "VAr" and "var" in a unit, to one. MQTT's sensor config validation rewrites the unit
     # before it checks it against the device class
     # (2026.10.4:components/mqtt/sensor.py:141-143, :148-155), so the legacy
     # U+00B5 spelling is accepted and rewritten to U+03BC rather than rejected.
@@ -486,8 +485,9 @@ def _platform_variants(component: str, module: Any) -> tuple[dict[str, Any], str
     its sub-schemas live in sibling modules rather than on the package.
     ``infrared`` picks one of a plain dict's schemas, also by ``schema:`` (in a
     function at 2026.10, in a ``TaggedUnion`` from 2026.11:
-    components/mqtt/infrared.py:93 at 2026.11.3). The discriminator is not
-    taken on trust: every variant must require it, else the extraction fails.
+    components/mqtt/infrared.py:93 at 2026.11.3). There every variant must
+    require the discriminator, else the extraction fails; light's is fixed here
+    and held by TestDispatchingPlatforms.
     """
     variants: dict[str, Any] = {}
 
@@ -611,8 +611,8 @@ def extract_mqtt() -> dict[str, Any]:
             out["child_device_discovery_schema"] = table(
                 "child_device_discovery_schema", child_devices[0]
             )
-    # The platforms that are entities: a bundle component of one needs a
-    # unique_id, and a child device's components must be one of them.
+    # The platforms that are entities: a bundle component of one with more
+    # than its platform needs a unique_id, and a child device's components must be one of them.
     out["entity_platforms"] = list(_require(mqtt_const, "ENTITY_PLATFORMS") or [])
 
     out["device_discovery_required_one_of"] = _probe_required_one_of(

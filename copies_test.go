@@ -10,11 +10,11 @@ import (
 )
 
 // TestLoadResultsShareNothing pins that every Load* hands out the caller's own
-// copy: no map, slice or pointer of one result is reachable from another. The
-// tables are linked by several libraries in one process (go-hamqtt and
-// go-hamapping both call LoadMQTT), so a shared cache lets one library's write
-// corrupt the other's view, and a concurrent one is a data race. The walk is
-// by reflection, so a field added to a table type without a clone fails here.
+// copy: no map, slice or pointer of one result is reachable from another. Several
+// libraries of one process can load the same table, so a shared cache lets one
+// library's write corrupt the other's view, and a concurrent one is a data
+// race. The walk is by reflection, so a field added to a table type without a
+// clone fails here.
 func TestLoadResultsShareNothing(t *testing.T) {
 	twice := func(name string, load func() (any, error)) {
 		t.Helper()
@@ -90,7 +90,7 @@ func sharedRefs(a, b reflect.Value, path string) []string {
 }
 
 // TestMutatingAResultDoesNotReachTheNextCall is the consumer's view of the
-// same fact, on the table every consumer reads.
+// same fact, on the MQTT table.
 func TestMutatingAResultDoesNotReachTheNextCall(t *testing.T) {
 	m, err := LoadMQTT()
 	if err != nil {

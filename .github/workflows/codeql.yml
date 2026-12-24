@@ -35,8 +35,8 @@ jobs:
           # rejected for Go). autobuild runs the module's `go build`.
           - language: go
             build-mode: autobuild
-          # The workflows and the extractor run with write tokens nearby; scan
-          # them too.
+          # Some workflows hold write tokens, and the extractor writes what
+          # they commit; scan them too.
           - language: actions
             build-mode: none
           - language: python

@@ -70,10 +70,10 @@ type snapshot struct {
 
 // The shapes a snapshot stamp may take: a stable Home Assistant CalVer (the
 // pipeline skips betas) and what `git describe --tags` prints for it
-// ("2026.10.4", "2026.10.4-3-gabc1234", "-dirty"), at most 64 characters. They
-// are the strict pair script/extract.py writes the stamp with and
-// script/stamp.sh checks it against; hacatalog_test.go pins the same pair for
-// the stamped constants.
+// ("2026.10.4", "2026.10.4-3-gabc1234"), at most 64 characters. They are the
+// strict pair script/extract.py writes the stamp with and script/stamp.sh
+// checks it against; hacatalog_test.go pins the same pair for the stamped
+// constants.
 var (
 	versionPattern = regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+$`)
 	refPattern     = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)
@@ -142,7 +142,7 @@ package hacatalog
 
 `, snap.Version)
 
-	// Platform first: it is the vocabulary every consumer touches.
+	// Platform first: it comes from mqtt.json, the others from enums.json.
 	consts, err := vocab.Constants(vocab.PlatformType, platforms)
 	if err != nil {
 		return nil, err

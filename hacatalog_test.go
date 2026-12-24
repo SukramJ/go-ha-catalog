@@ -32,10 +32,8 @@ func tableNames(t *testing.T) []string {
 	return names
 }
 
-// TestSnapshotCarriesEveryTable pins the artifact set. A missing file means the
-// extractor silently skipped a stage — the failure mode this catalog exists to
-// prevent, since a consumer would then validate against an empty table and
-// accept anything.
+// TestSnapshotCarriesEveryTable pins the artifact set. The Load* accessor of
+// a missing or empty file returns an error, which a consumer would meet first.
 func TestSnapshotCarriesEveryTable(t *testing.T) {
 	for _, name := range tableNames(t) {
 		raw, err := ReadFile(name)
@@ -131,8 +129,8 @@ func TestEveryPlatformHasASchema(t *testing.T) {
 			// a silent extraction bug. device_automation (4 keys) and tag (6)
 			// are small by nature — the two supported components outside
 			// core's ENTITY_PLATFORMS (2026.10.4:components/mqtt/const.py:388-419)
-			// — and one upstream key removal there would trip this alarm for
-			// the wrong reason.
+			// — and keys removed there upstream would trip this alarm for the
+			// wrong reason.
 			if component == "device_automation" || component == "tag" {
 				continue
 			}
@@ -207,11 +205,11 @@ func TestDispatchingPlatforms(t *testing.T) {
 	}
 }
 
-// TestDeviceBundleSchema pins the device-based discovery contract — the only
-// discovery shape this ecosystem publishes — as a rule, not as flags, so it
-// holds on both sides of Home Assistant 2026.11, where `components` turned
-// optional beside `child_devices` and "at least one of them" became a
-// validator (2026.11.3:components/mqtt/schemas.py:300, :303, :319-328).
+// TestDeviceBundleSchema pins the device-based discovery contract
+// as a rule, not as flags, so it holds on both sides of Home Assistant
+// 2026.11, where `components` turned optional beside `child_devices` and "at
+// least one of them" became a validator
+// (2026.11.3:components/mqtt/schemas.py:300, :303, :319-328).
 func TestDeviceBundleSchema(t *testing.T) {
 	mqtt, err := LoadMQTT()
 	if err != nil {
@@ -461,7 +459,7 @@ func TestGeneratedPlatformsMatchTheTable(t *testing.T) {
 }
 
 // TestGeneratedVocabulariesMatchEnums checks the same staleness for the value
-// vocabularies, using two that consumers touch most.
+// vocabularies, on four of them.
 func TestGeneratedVocabulariesMatchEnums(t *testing.T) {
 	enums, err := LoadEnums()
 	if err != nil {
@@ -491,7 +489,7 @@ func TestGeneratedVocabulariesMatchEnums(t *testing.T) {
 
 // TestSnapshotConstantsMatchTheData guards the sed-stamping in script/stamp.sh.
 // The constants and data/snapshot.json are written by two different steps, and
-// nothing but this test notices when one of them is skipped.
+// this test notices when one of them is skipped.
 func TestSnapshotConstantsMatchTheData(t *testing.T) {
 	if SnapshotVersion == "" {
 		t.Fatal("SnapshotVersion is empty")
@@ -522,7 +520,7 @@ func TestSnapshotConstantsMatchTheData(t *testing.T) {
 
 // TestSnapshotStampsAreWellFormed pins the shape of the two stamped constants:
 // Home Assistant's CalVer and a `git describe --tags` of it. The patterns are
-// script/gen's (snapshot.check), which refuses any other stamp.
+// script/gen's (snapshot.check), which besides accepts an empty ref.
 func TestSnapshotStampsAreWellFormed(t *testing.T) {
 	version := regexp.MustCompile(`^\d{4}\.\d{1,2}\.\d+$`)
 	ref := regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$`)

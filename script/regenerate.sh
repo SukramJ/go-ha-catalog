@@ -17,9 +17,9 @@
 # container or VM without your credentials).
 #
 # Home Assistant is imported from the checkout rather than installed from PyPI:
-# the checkout is what `git describe` can identify, and SnapshotRef exists
-# precisely so a catalog cut from a beta is distinguishable from one cut from
-# the matching release.
+# the checkout is what `git describe` can identify, and SnapshotRef
+# exists so a catalog cut from another commit is distinguishable from one cut
+# from the release tag.
 set -euo pipefail
 
 CORE="${1:?usage: script/regenerate.sh <path-to-home-assistant/core checkout>}"

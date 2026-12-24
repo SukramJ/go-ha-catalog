@@ -19,7 +19,7 @@ name: "Release: tag a merged regeneration"
 #   hadiff "minor" (additive)            -> patch bump
 #   hadiff "none"                        -> no tag, the stamp merges alone
 #
-# Two jobs. `classify` holds no secret: it checks that the pushed commit is a
+# Two jobs before report-failure. `classify` holds no secret: it checks that the pushed commit is a
 # squash-merged regeneration PR of the regeneration App that touched only the
 # generated paths, and computes hadiff's verdict. Only when there is something
 # to release does `tag` start, in the `release` environment, so it waits for

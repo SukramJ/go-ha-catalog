@@ -58,7 +58,8 @@ Every breaking change carries a **Migration** note.
   (`2026.10.4`) and a ref of at most 64 characters, as `script/extract.py`
   and `script/stamp.sh` already did; beta, rc and dev stamps are refused.
   **Migration:** none for consumers; the module only ever shipped stable
-  stamps.
+  versions. (Corrected 2026-12-24: it said "stamps"; the `SnapshotRef` of
+  v0.1.0 to v0.2.1 counts from a beta tag, `2026.9.0b9-31-g76ca483aec0`.)
 - "No unit" is a member of the unit lists, spelled `""`:
   `Relations.NumberDeviceClassUnits` has `aqi` and `ph` as `[""]` (was `[]`,
   which read as "nothing listed" and now means "unitless only") and

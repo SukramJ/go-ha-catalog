@@ -60,9 +60,10 @@ func wantVerdict(t *testing.T, res result, verdict, bump string) {
 	}
 }
 
-// TestIdenticalSnapshots is the case that must produce no release at all: Home
-// Assistant ships many patch releases that never touch the vocabulary, and a
-// tag for each of them is exactly the noise the diff exists to prevent.
+// TestIdenticalSnapshots is the case that must produce no release at all: a
+// patch release of Home Assistant may leave the vocabulary as it is
+// (2026.12.1 to 2026.12.3 did), and a tag for each of them is the noise the
+// diff exists to prevent.
 func TestIdenticalSnapshots(t *testing.T) {
 	enums := map[string][]string{"sensor_device_class": {"energy", "power"}}
 	a := write(t, []string{"sensor", "switch"}, enums, `{"k":1}`)
@@ -83,7 +84,7 @@ func TestCommittedCatalogIsIdenticalToItself(t *testing.T) {
 }
 
 // TestRemovedConstantIsBreaking: a value that became a Go constant is gone,
-// which is a compile error in every consumer.
+// which is a compile error in a consumer that uses it.
 func TestRemovedConstantIsBreaking(t *testing.T) {
 	a := write(t, []string{"sensor", "switch"},
 		map[string][]string{"sensor_device_class": {"energy", "power"}}, `{}`)
@@ -157,9 +158,10 @@ func TestTableChangeWithoutVocabularyChange(t *testing.T) {
 	}
 }
 
-// TestRemovedSchemaKeyIsBreaking: a discovery-schema key that vanished makes
-// payloads Home Assistant accepted yesterday invalid today, without any Go
-// constant changing.
+// TestRemovedSchemaKeyIsBreaking: a discovery-schema key that vanished no
+// longer has an effect in a payload
+// (2026.12.3:components/mqtt/sensor.py:168-169), without any Go constant
+// changing.
 func TestRemovedSchemaKeyIsBreaking(t *testing.T) {
 	enums := map[string][]string{}
 	a := write(t, nil, enums, `{"schema":{"sensor":{"keys":{"state_topic":{},"expire_after":{}}}}}`)
