@@ -25,8 +25,8 @@ HA_CORE ?= ../core
 # ci.yml installs both through `make setup`, and script/stamp.sh reads
 # GOFUMPT_VERSION from this line with sed, so keep its shape
 # (`GOFUMPT_VERSION ?= vX.Y.Z`). TestGofumptHasOnePin fails a second pin.
-GOFUMPT_VERSION       ?= v0.11.0
-GOLANGCI_LINT_VERSION ?= v2.14.0
+GOFUMPT_VERSION       ?= v0.12.0
+GOLANGCI_LINT_VERSION ?= v2.16.0
 
 # Packages whose Fuzz* targets the two fuzz recipes run: the generator, whose
 # output every consumer compiles.
