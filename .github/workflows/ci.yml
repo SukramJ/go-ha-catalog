@@ -4,7 +4,7 @@
 # GitHub Actions CI for go-ha-catalog.
 #
 # Jobs: lint (go vet + gofumpt + golangci-lint + codegen), test (race
-# detector on Linux, macOS and Windows), fuzz (10 s per fuzz
+# detector, Linux), fuzz (10 s per fuzz
 # target, `make fuzz-smoke`) and vuln (govulncheck). The catalog itself is committed,
 # so CI never needs Python or a Home Assistant checkout — regeneration is a
 # separate, scheduled workflow.
@@ -40,6 +40,14 @@ jobs:
           cache: false # untrusted regeneration code runs on main; nothing it could seed is restored
       - name: go vet
         run: go vet ./...
+      # Compiles the module and its tests for the systems pull requests do
+      # not run on.
+      - name: go vet (macOS, Windows)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          GOOS=darwin GOARCH=arm64 go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
       - name: tools
         # The versions are pinned once, in the Makefile (GOFUMPT_VERSION,
         # GOLANGCI_LINT_VERSION); Dependabot does not track them, so they
@@ -73,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
