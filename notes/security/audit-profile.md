@@ -4,6 +4,8 @@ What a security audit of this library starts from. It is the input of the
 owner's `security-audit` method, which several repositories share and which is
 kept outside this one. The page describes structure, assumptions and decisions.
 It never names an open finding.
+Report a vulnerability as [SECURITY.md](../../SECURITY.md) says; its scope is
+not repeated here.
 
 go-ha-catalog is a data artifact: tables extracted from Home Assistant, embedded
 in a Go module. It takes no input at run time. What can go wrong is delivery:
@@ -34,8 +36,8 @@ pipeline that ends in a release every consumer pins.
 | Extraction, daily and on demand | on | runs without a write token; the result crosses as an artifact and is checked for exactly the expected files | `extract`, `build` in `.github/workflows/regenerate-on-ha-release.yml`, `script/take-data.sh`, `script/stamp.sh` |
 | Pull request of a regeneration | on, merges by itself when the checks pass | App token in the `regen` environment; only generated paths; digest of the built tree | `push` in the same file |
 | Tag of a merged regeneration | on | owner's approval of the `release` environment; judged by the last release's tools | `.github/workflows/tag-on-regen-merge.yml` |
-| Tag pushed by hand | maintainers | tag rules of the repository | `.github/workflows/release-on-tag.yml` |
-| Dependency updates | on | patch and minor only, checks required | `.github/workflows/dependabot-auto-merge.yml` |
+| Tag pushed by hand | maintainers | tag rules of the repository; only a commit on `main` | `.github/workflows/release-on-tag.yml` |
+| Dependency updates | on | Go modules only, patch and minor, checks required; the owner merges updates of actions | `.github/workflows/dependabot-auto-merge.yml` |
 | Accessors of the module | on | fixed names in an embedded file system, copies handed out | `hacatalog.go` |
 
 ## Outbound connections

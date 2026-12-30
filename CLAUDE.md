@@ -178,8 +178,9 @@ report and in the bump. Only when the verdict is not `none` does the second
 job start, in the `release` environment, and wait for the owner's approval
 (decisions 11, 17); it pushes the tag with the release App. So a release
 happens **only when the catalog actually changed**, the owner is asked only
-then, and the stamp merges either way. `release-on-tag.yml` runs the tagged
-tree's tests with a read-only token and creates the GitHub release with `gh`.
+then, and the stamp merges either way. `release-on-tag.yml` refuses a
+tag whose commit is not on main, runs the tagged tree's tests with a read-only
+token and creates the GitHub release with `gh`.
 The newest waiting run covers every older merge (its diff runs from the last
 release): reject the older runs first. Approving an older run while a newer
 one waits makes the newer fail, its base moved; then re-run **all** its jobs,

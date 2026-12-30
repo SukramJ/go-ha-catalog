@@ -123,6 +123,10 @@ make fuzz-smoke   # every Fuzz target for 10 s
 put that directory on `PATH`, or `make check` fails with
 `gofumpt: command not found`.
 
+## Security
+
+Report a vulnerability privately, see [SECURITY.md](./SECURITY.md).
+
 ## Licensing
 
 Code is MIT. The extracted vocabulary under `data/` (and its transcription in
