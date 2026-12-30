@@ -77,5 +77,5 @@ supply chain.
 
 | # | Slice | Files | Topics | Last audit |
 | --- | --- | --- | --- | --- |
-| 1 | Pipeline and scripts | `.github/`, `script/`, `Makefile` | F, I, K | |
-| 2 | The module | `hacatalog.go`, `gen_vocab.go`, shape of `data/` | J | |
+| 1 | Pipeline and scripts | `.github/`, `script/`, `Makefile` | F, I, K | 2026-12-30, `2d401c3` |
+| 2 | The module | `hacatalog.go`, `gen_vocab.go`, shape of `data/` | J | 2026-12-30, `2d401c3` |
