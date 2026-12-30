@@ -11,6 +11,10 @@ Every breaking change carries a **Migration** note.
 
 ## [Unreleased]
 
+### Added
+
+- `SECURITY.md`: how to report a vulnerability privately, and the scope.
+
 ## [0.6.2] - 2026-12-24
 
 ### Changed
