@@ -22,7 +22,14 @@
 //     whitelist appearing on a key, a changed `type` or `discriminator`, an
 //     `exclusive` or `inclusive` group appearing on or changing for a key,
 //     and a `*required_one_of` list of key groups appearing or changing,
-//     unless it is or becomes empty.
+//     unless it is or becomes empty. So does the first entry of a class in a
+//     table that lists what the class allows (its units, its state classes):
+//     a class without an entry is not constrained, so the entry refuses
+//     payloads that were valid. The entry of a class that is new itself is an
+//     addition;
+//   - a scalar that is a fact of its own changed (changed_data): the bit of a
+//     feature, what an abbreviation stands for, what an ambiguous unit is
+//     rewritten to.
 //
 // Everything else is additive: a new key, a changed default, a changed icon,
 // a wider whitelist, a `type` where none was recorded, the first keys of an
@@ -192,7 +199,7 @@ func writeText(w io.Writer, res result) {
 	section("removed constants — compile errors for consumers", res.Removed, "-")
 	section("changed constants — same name, other value", res.Changed, "~")
 	section("removed data facts", res.RemovedData, "-")
-	section("tightened data facts — payloads valid before may be refused", res.ChangedData, "~")
+	section("tightened or changed data facts — payloads valid before may be refused", res.ChangedData, "~")
 	if res.Verdict == "additive" && len(res.Added) == 0 {
 		_, _ = fmt.Fprintln(w, "\nno constant changed; tables changed (new keys, defaults, relations)")
 	}
@@ -239,7 +246,28 @@ func load(dir string) (constants, error) {
 // facts collects the breaking data-only differences of one comparison.
 type facts struct {
 	removed []string // a fact of the old catalog the new one lacks
-	changed []string // a constraint the new catalog tightens
+	changed []string // a constraint the new catalog tightens, or a fact it changes
+
+	// classes holds the members of each vocabulary (by its key in enums.json)
+	// that the old catalog knows.
+	classes map[string][]string
+}
+
+// constraintTables maps each table that lists what a class allows to the
+// vocabulary of its classes.
+var constraintTables = map[string]string{
+	"sensor.json: device_class_units":                   "sensor_device_class",
+	"sensor.json: state_class_units":                    "sensor_state_class",
+	"relations.json: number_device_class_units":         "number_device_class",
+	"relations.json: sensor_device_class_state_classes": "sensor_device_class",
+}
+
+// isFactTable reports whether the scalars below path are facts, not defaults,
+// icons or precisions.
+func isFactTable(path string) bool {
+	file, rest, _ := strings.Cut(path, ": ")
+	table, _, _ := strings.Cut(rest, ".")
+	return file == "features.json" || table == "ambiguous_units" || table == "abbreviations" || strings.HasSuffix(table, "_abbreviations")
 }
 
 // dataFacts lists the data-only facts of oldDir that newDir no longer holds
@@ -254,7 +282,12 @@ func dataFacts(oldDir, newDir string) (removed, changed []string, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	f := &facts{removed: []string{}, changed: []string{}}
+	f := &facts{removed: []string{}, changed: []string{}, classes: map[string][]string{}}
+	if slices.Contains(oldNames, "enums.json") {
+		if err := readJSON(filepath.Join(oldDir, "enums.json"), &f.classes); err != nil {
+			return nil, nil, err
+		}
+	}
 	for _, name := range oldNames {
 		if !slices.Contains(newNames, name) {
 			f.removed = append(f.removed, name+": file removed")
@@ -358,7 +391,7 @@ func added(sub, k string, av, bv map[string]any, f *facts) {
 // walk records every fact of a that b lacks, and every constraint b tightens.
 // Facts are object keys, members of scalar lists, and the value of a
 // `required` flag; other scalar values may change freely, except the
-// constraints [constraint] names.
+// constraints [constraint] names and the tables [isFactTable] names.
 func walk(path string, a, b any, f *facts) {
 	switch av := a.(type) {
 	case map[string]any:
@@ -401,9 +434,14 @@ func walk(path string, a, b any, f *facts) {
 			walk(sub, av[k], bChild, f)
 		}
 		for _, k := range sortedKeys(bv) {
-			if _, ok := av[k]; !ok {
-				added(join(k), k, av, bv, f)
+			if _, ok := av[k]; ok {
+				continue
 			}
+			if slices.Contains(f.classes[constraintTables[path]], k) {
+				f.changed = append(f.changed, fmt.Sprintf("%s added %s", join(k), asJSON(bv[k])))
+				continue
+			}
+			added(join(k), k, av, bv, f)
 		}
 	case []any:
 		bv, ok := b.([]any)
@@ -426,12 +464,16 @@ func walk(path string, a, b any, f *facts) {
 			}
 		}
 	default:
-		// A scalar may change (defaults, icons, precision); see the package
-		// comment. A scalar replaced by a container is still a scalar gone.
+		// A scalar may change (defaults, icons, precision), unless it is a
+		// fact; see the package comment. A scalar replaced by a container is
+		// still a scalar gone.
 		switch b.(type) {
 		case map[string]any, []any:
 			f.removed = append(f.removed, path+" value replaced")
 		default:
+			if a != b && isFactTable(path) {
+				f.changed = append(f.changed, fmt.Sprintf("%s changed %s -> %s", path, asJSON(a), asJSON(b)))
+			}
 		}
 	}
 }

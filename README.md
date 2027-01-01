@@ -72,10 +72,15 @@ Two decoupled schemes, as in
   object that had keys, an `allowed` list appearing, a changed `type` or
   `discriminator`, an `exclusive`/`inclusive` group appearing or changing, a
   `*required_one_of` list appearing or changing unless it is or becomes
-  empty) — bumps the minor (`v0.4.0` → `v0.5.0`); an additive change — new
+  empty, the first entry of an existing class in a
+  table of allowed units or state classes), or a changed feature bit,
+  abbreviation or unit rewrite — bumps the minor (`v0.4.0` → `v0.5.0`); an additive change — new
   constants, new keys, changed defaults, a constraint that vanished — bumps
   the patch. So exclude go-ha-catalog from an auto-merge of Dependabot's
   patch and minor updates rather than rely on a major bump.
+- The tables describe exactly the release in `SnapshotVersion`. An older Home
+  Assistant may not know a device class or unit in them, and may still know one
+  that is gone; what to do with either is the consumer's decision.
 - `SnapshotVersion` is Home Assistant's **CalVer** (`2026.9.1`) — an upstream
   CalVer can never be a Go major version. `SnapshotRef` records the exact
   checkout, so a catalog cut from a commit past a release tag is
