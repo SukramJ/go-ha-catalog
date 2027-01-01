@@ -116,7 +116,9 @@ removed (a table key, a list member such as a unit, a whole table, a
 `required` flip), or a constraint tightened (a key added as required to an
 object that had keys, an `allowed` list appearing, a changed `type` or
 `discriminator`, an `exclusive`/`inclusive` group appearing or changing, a
-`*required_one_of` list appearing or changing unless it is or becomes empty)
+`*required_one_of` list appearing or changing unless it is or becomes empty, the first entry of an existing class in a
+  table of allowed units or state classes), or a changed feature bit,
+  abbreviation or unit rewrite
 — bumps the **minor** (`v0.4.0` → `v0.5.0`); **additive** — new constants,
 new keys, changed defaults, a constraint that vanished — bumps the patch.
 In v0 a breaking change is therefore not a major bump, and consumers'

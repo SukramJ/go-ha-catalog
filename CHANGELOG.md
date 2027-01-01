@@ -15,6 +15,13 @@ Every breaking change carries a **Migration** note.
 
 - `SECURITY.md`: how to report a vulnerability privately, and the scope.
 
+### Changed
+
+- `script/hadiff` rates as breaking, and names, the first constraint on a class
+  that had none (units, state classes) and a changed feature bit, abbreviation
+  or unit rewrite. Both passed as additive. The next release is therefore cut by
+  hand (`CLAUDE.md`, "Versioning and release").
+
 ## [0.6.2] - 2026-12-24
 
 ### Changed

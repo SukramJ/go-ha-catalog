@@ -450,3 +450,71 @@ func TestKeyNamesCannotForgeReportLines(t *testing.T) {
 		t.Fatal("the vanished key was not reported")
 	}
 }
+
+// The first entry of a class that existed constrains what was free; that of a
+// new class is an addition.
+func TestFirstConstraintOnAClassIsBreaking(t *testing.T) {
+	tables := map[string][2]string{ // vocabulary -> file, table
+		"number_device_class": {"relations.json", "number_device_class_units"},
+		"sensor_device_class": {"sensor.json", "device_class_units"},
+		"sensor_state_class":  {"sensor.json", "state_class_units"},
+	}
+	for vocabulary, at := range tables {
+		t.Run(vocabulary, func(t *testing.T) {
+			oldDir := write(t, nil, map[string][]string{vocabulary: {"power", "monetary"}}, "{}")
+			newDir := write(t, nil, map[string][]string{vocabulary: {"power", "monetary", "fresh"}}, "{}")
+			writeFile(t, oldDir, at[0], `{"`+at[1]+`":{"power":["W"]}}`)
+			writeFile(t, newDir, at[0], `{"`+at[1]+`":{"power":["W"],"fresh":["x"]}}`)
+			wantVerdict(t, classify(t, oldDir, newDir), "additive", "minor")
+			writeFile(t, newDir, at[0], `{"`+at[1]+`":{"power":["W"],"monetary":["EUR"]}}`)
+			res := classify(t, oldDir, newDir)
+			wantVerdict(t, res, "breaking", "major")
+			if want := at[0] + ": " + at[1] + `.monetary added ["EUR"]`; !slices.Equal(res.ChangedData, []string{want}) {
+				t.Errorf("changed data %q, want %q", res.ChangedData, want)
+			}
+		})
+	}
+}
+
+func TestChangedScalarFactIsBreaking(t *testing.T) {
+	for file, contents := range map[string][2]string{
+		"features.json":  {`{"cover":{"OPEN":1}}`, `{"cover":{"OPEN":2}}`},
+		"sensor.json":    {`{"device_abbreviations":{"cu":"a"}}`, `{"device_abbreviations":{"cu":"b"}}`},
+		"relations.json": {`{"ambiguous_units":{"VAr":"var"}}`, `{"ambiguous_units":{"VAr":"x"}}`},
+	} {
+		t.Run(file, func(t *testing.T) {
+			oldDir, newDir := write(t, nil, nil, "{}"), write(t, nil, nil, "{}")
+			writeFile(t, oldDir, file, contents[0])
+			writeFile(t, newDir, file, contents[1])
+			res := classify(t, oldDir, newDir)
+			wantVerdict(t, res, "breaking", "major")
+			if len(res.ChangedData) != 1 {
+				t.Errorf("changed data %q", res.ChangedData)
+			}
+		})
+	}
+}
+
+// Each vocabulary a constraint table names is one of the catalog's.
+func TestConstraintTablesNameTheirVocabulary(t *testing.T) {
+	enums := map[string][]string{}
+	if err := readJSON("../../data/enums.json", &enums); err != nil {
+		t.Fatal(err)
+	}
+	for path, vocabulary := range constraintTables {
+		file, table, _ := strings.Cut(path, ": ")
+		tables := map[string]any{}
+		if err := readJSON(filepath.Join("..", "..", "data", file), &tables); err != nil {
+			t.Fatal(err)
+		}
+		entries, _ := tables[table].(map[string]any)
+		if len(entries) == 0 {
+			t.Errorf("%s: no such table", path)
+		}
+		for class := range entries {
+			if !slices.Contains(enums[vocabulary], class) {
+				t.Errorf("%s: %s is not in %s", path, class, vocabulary)
+			}
+		}
+	}
+}

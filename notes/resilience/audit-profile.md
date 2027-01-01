@@ -78,4 +78,4 @@ Each table once in memory, plus the copies the callers keep.
 
 | # | Slice (event, process) | Files | Catalogue topics | Last audit |
 | --- | --- | --- | --- | --- |
-| 1 | A consumer is lifted onto a new snapshot | `hacatalog.go`, `gen_vocab.go`, `data/`, `script/hadiff/` | A | |
+| 1 | A consumer is lifted onto a new snapshot | `hacatalog.go`, `gen_vocab.go`, `data/`, `script/hadiff/` | A | 2027-01-01, on 2085308 |
